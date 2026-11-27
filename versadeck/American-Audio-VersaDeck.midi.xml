@@ -61,6 +61,46 @@
                 <midino>0x20</midino>
             </control>
 
+            <!-- Channel 1: Channel Volume Fader -->
+            <control>
+                <group>[Channel1]</group>
+                <key>volume</key>
+                <status>0xB0</status>
+                <midino>0x10</midino>
+            </control>
+
+            <!-- Channel 1: Cue Play (CUP) button -->
+            <control>
+                <group>[Channel1]</group>
+                <key>cue_play</key>
+                <status>0x90</status>
+                <midino>0x1E</midino>
+            </control>
+
+            <!-- Channel 1: EQ Kill High -->
+            <control>
+                <group>[Channel1]</group>
+                <key>filterHighKill</key>
+                <status>0x90</status>
+                <midino>0x24</midino>
+            </control>
+
+            <!-- Channel 1: EQ Kill Mid -->
+            <control>
+                <group>[Channel1]</group>
+                <key>filterMidKill</key>
+                <status>0x90</status>
+                <midino>0x25</midino>
+            </control>
+
+            <!-- Channel 1: EQ Kill Low -->
+            <control>
+                <group>[Channel1]</group>
+                <key>filterLowKill</key>
+                <status>0x90</status>
+                <midino>0x26</midino>
+            </control>
+
             <!-- =========================================================
                  PLAYER B / DECK 2
                  MIDI channel 3
@@ -112,6 +152,46 @@
                 <key>play</key>
                 <status>0x92</status>
                 <midino>0x20</midino>
+            </control>
+
+            <!-- Channel 2: Channel Volume Fader -->
+            <control>
+                <group>[Channel2]</group>
+                <key>volume</key>
+                <status>0xB2</status>
+                <midino>0x20</midino>
+            </control>
+
+            <!-- Channel 2: Cue Play (CUP) button -->
+            <control>
+                <group>[Channel2]</group>
+                <key>cue_play</key>
+                <status>0x92</status>
+                <midino>0x1E</midino>
+            </control>
+
+            <!-- Channel 2: EQ Kill High -->
+            <control>
+                <group>[Channel2]</group>
+                <key>filterHighKill</key>
+                <status>0x92</status>
+                <midino>0x24</midino>
+            </control>
+
+            <!-- Channel 2: EQ Kill Mid -->
+            <control>
+                <group>[Channel2]</group>
+                <key>filterMidKill</key>
+                <status>0x92</status>
+                <midino>0x25</midino>
+            </control>
+
+            <!-- Channel 2: EQ Kill Low -->
+            <control>
+                <group>[Channel2]</group>
+                <key>filterLowKill</key>
+                <status>0x92</status>
+                <midino>0x26</midino>
             </control>
 
             <!-- =========================================================
