@@ -265,6 +265,11 @@
                 <midino>0x26</midino>
                 <minimum>0.5</minimum>
             </output>
-      </outputs>
+        </outputs>
+        <scriptfiles>
+            <file
+                filename="American-Audio-VersaDeck-scripts.js"
+                functionprefix="VersaDeck"/>
+        </scriptfiles>
     </controller>
 </MixxxControllerPreset>
