@@ -131,14 +131,13 @@ var VersaDeckConfig = {
     ledFollowers: ["cueDefault", "play", "killHigh", "killMid", "killLow"],
 
     // Comportamiento de cada botón al pulsar/liberar:
-    //   "toggle"    -> Mixxx alterna con cada escritura de 1 (play).
-    //   "switch"    -> el script alterna leyendo el valor actual (kills).
+    //   "toggle"    -> el script alterna leyendo el valor actual (play, kills).
     //   "momentary" -> 1 al pulsar y 0 al soltar (cue, CUP).
     buttonMode: {
         play: "toggle",
-        killHigh: "switch",
-        killMid: "switch",
-        killLow: "switch",
+        killHigh: "toggle",
+        killMid: "toggle",
+        killLow: "toggle",
         cueDefault: "momentary",
         cuePlay: "momentary"
     },
@@ -271,7 +270,8 @@ VersaDeck.deckParameter = function (channel, control, value, status, group) {
 
 /**
  * Botones de transporte y kills. El comportamiento depende de `buttonMode`:
- * "toggle" y "switch" solo actúan al pulsar; "momentary" también al soltar.
+ * "toggle" alterna al pulsar (play, kills); "momentary" envía 1 al pulsar
+ * y 0 al soltar (cue, CUP).
  * Handler genérico declarado con Script-Binding en el XML.
  */
 VersaDeck.deckButton = function (channel, control, value, status, group) {
@@ -285,25 +285,19 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
     }
 
     var isPress = value >= 0x40;
-    var mode = VersaDeckConfig.buttonMode[fn];
     var targetGroup = VersaDeck.activeGroup(side);
     var key = VersaDeckConfig.mixxxKey.button[fn];
 
-    if (mode === "momentary") {
+    if (VersaDeckConfig.buttonMode[fn] === "momentary") {
         engine.setValue(targetGroup, key, isPress ? 1 : 0);
         return;
     }
 
+    // "toggle": Mixxx no alterna estos controles, se escribe el valor contrario.
     if (!isPress) {
         return;
     }
-
-    if (mode === "switch") {
-        // Mixxx no alterna estos controles: se escribe el valor contrario.
-        engine.setValue(targetGroup, key, engine.getValue(targetGroup, key) > 0.5 ? 0 : 1);
-    } else {
-        engine.setValue(targetGroup, key, 1);
-    }
+    engine.setValue(targetGroup, key, engine.getValue(targetGroup, key) > 0.5 ? 0 : 1);
 };
 
 /**
