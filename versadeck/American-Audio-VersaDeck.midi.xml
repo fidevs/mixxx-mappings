@@ -214,6 +214,30 @@
                 <status>0xB1</status>
                 <midino>0x30</midino>
             </control>
+
+            <!-- Volumen de audífonos -->
+            <control>
+                <group>[Master]</group>
+                <key>headGain</key>
+                <description>Headphone Volume</description>
+                <status>0xB1</status>
+                <midino>0x33</midino>
+                <options>
+                    <Normal/>
+                </options>
+            </control>
+
+            <!-- Mezcla/paneo entre Cue y Master en audífonos -->
+            <control>
+                <group>[Master]</group>
+                <key>headMix</key>
+                <description>Headphone Cue/Master Mix</description>
+                <status>0xB1</status>
+                <midino>0x34</midino>
+                <options>
+                    <Normal/>
+                </options>
+            </control>
         </controls>
 
         <outputs>
