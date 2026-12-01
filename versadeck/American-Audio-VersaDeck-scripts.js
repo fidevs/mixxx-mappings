@@ -8,6 +8,11 @@
  * Stack: JavaScript puro (raw structured JS), sin Components JS.
  * Mixxx objetivo: 2.5.x (QJSEngine, ES7, sin módulos ES6).
  *
+ * Los controles de cada lado del controlador (A/B) tienen dos decks de Mixxx
+ * asignables con el botón SOURCE: U1 y U2. El destino se resuelve en tiempo
+ * de ejecución, por eso esos controles están declarados en el XML con
+ * `<Script-Binding/>` y no con un grupo fijo.
+ *
  * Toda la configuración (códigos MIDI, grupos, canales, valores de LED y
  * banderas de comportamiento) vive en el bloque CONFIG, al principio de este
  * archivo. Corregir o actualizar un código MIDI requiere editar un solo lugar.
@@ -39,14 +44,28 @@ var VersaDeckConfig = {
         mixer: { note: 0x91, cc: 0xB1 }
     },
 
-    // Grupos de Mixxx a los que apuntan los controles de cada deck.
+    // Cada lado físico del controlador y los dos decks de Mixxx a los que
+    // puede apuntar. `controls` es el perfil de códigos MIDI de ese lado.
+    side: {
+        a: { channel: 1, u1: "[Channel1]", u2: "[Channel3]", controls: "deck1" },
+        b: { channel: 3, u1: "[Channel2]", u2: "[Channel4]", controls: "deck2" }
+    },
+
+    // Botón SOURCE de cada lado y sus LEDs de fuente.
+    // U1 es el LED propio del botón SOURCE; U2 es el LED auxiliar del manual.
+    // Verificar ambos en la unidad física antes de confiar en ellos.
+    source: {
+        note: 0x06,
+        ledU1: 0x06,
+        ledU2: 0x2C
+    },
+
+    // Grupos de Mixxx fijos (el mixer central no depende del deck activo).
     group: {
-        deck1: "[Channel1]",
-        deck2: "[Channel2]",
         master: "[Master]"
     },
 
-    // Números de control (CC / nota MIDI) por función y deck.
+    // Números de control (CC / nota MIDI) por función y perfil de deck.
     // Valores tomados del manual del VersaDeck; verificar con captura MIDI real.
     control: {
         deck1: {
@@ -89,6 +108,28 @@ var VersaDeckConfig = {
         }
     },
 
+    // Clave de Mixxx a la que se traduce cada función del controlador.
+    mixxxKey: {
+        parameter: {
+            volume:     "volume",
+            pregain:    "pregain",
+            filterHigh: "filterHigh",
+            filterMid:  "filterMid",
+            filterLow:  "filterLow"
+        },
+        button: {
+            cuePlay:    "cue_play",
+            cueDefault: "cue_default",
+            play:       "play",
+            killHigh:   "filterHighKill",
+            killMid:    "filterMidKill",
+            killLow:    "filterLowKill"
+        }
+    },
+
+    // Controles con LED que deben seguir al deck activo del lado.
+    ledFollowers: ["cueDefault", "play", "killHigh", "killMid", "killLow"],
+
     // Valores de LED enviados por MIDI.
     led: {
         off: 0x00,
@@ -97,9 +138,9 @@ var VersaDeckConfig = {
 
     // Banderas de comportamiento.
     behavior: {
-        // Valor mínimo (escala 0-1 de Mixxx) a partir del cual un LED Kill
-        // se considera encendido. Usado por los outputs del XML.
-        killLedMinimum: 0.5
+        // Valor mínimo (escala 0-1 de Mixxx) a partir del cual un LED
+        // se considera encendido.
+        ledMinimum: 0.5
     }
 };
 
@@ -108,9 +149,14 @@ var VersaDeckConfig = {
 // ============================================================================
 var VersaDeck = {};
 
-// Conexiones de salida (feedback de Mixxx al controlador).
-// Se guardan para poder desconectarlas en shutdown().
-VersaDeck._connections = [];
+// Deck de Mixxx activo por lado del controlador ("u1" o "u2").
+VersaDeck._source = { a: "u1", b: "u1" };
+
+// Índice control MIDI -> clave de Mixxx, construido desde CONFIG en init().
+VersaDeck._index = {};
+
+// Conexiones de salida por lado, para poder reconectarlas al cambiar de deck.
+VersaDeck._outputs = { a: [], b: [] };
 
 /**
  * Envía un mensaje MIDI corto al controlador.
@@ -133,16 +179,210 @@ VersaDeck.toMidiValue = function (value) {
 };
 
 /**
- * Registra una conexión de salida y la guarda para poder desconectarla luego.
- * @param {string}    group    Grupo de Mixxx (ej. "[Channel1]").
- * @param {string}    key      Clave del control (ej. "vu_meter").
- * @param {function}  callback Función invocada con el valor del control.
+ * Devuelve el lado del controlador ("a" o "b") de un canal MIDI entrante.
+ * @param {number} midiChannel Canal MIDI de Mixxx (0 = canal 1).
+ * @return {string|null} Nombre del lado, o null si el canal no es de un deck.
+ */
+VersaDeck.sideForChannel = function (midiChannel) {
+    var channel = midiChannel + 1;
+    for (var side in VersaDeckConfig.side) {
+        if (VersaDeckConfig.side[side].channel === channel) {
+            return side;
+        }
+    }
+    return null;
+};
+
+/**
+ * Grupo de Mixxx al que apunta actualmente un lado del controlador.
+ * @param {string} side Lado del controlador ("a" o "b").
+ * @return {string} Grupo de Mixxx (ej. "[Channel1]").
+ */
+VersaDeck.activeGroup = function (side) {
+    return VersaDeckConfig.side[side][VersaDeck._source[side]];
+};
+
+/**
+ * Construye el índice control MIDI -> clave de Mixxx para cada lado.
+ * Se hace una sola vez al inicializar.
+ */
+VersaDeck.buildControlIndex = function () {
+    VersaDeck._index = {};
+    for (var side in VersaDeckConfig.side) {
+        var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+        var index = { parameter: {}, button: {} };
+        for (var kind in VersaDeckConfig.mixxxKey) {
+            var keys = VersaDeckConfig.mixxxKey[kind];
+            for (var fn in keys) {
+                index[kind][profile[fn]] = keys[fn];
+            }
+        }
+        VersaDeck._index[side] = index;
+    }
+};
+
+/**
+ * Clave de Mixxx asociada a un control MIDI de un lado.
+ * @param {string} side    Lado del controlador ("a" o "b").
+ * @param {string} kind    "parameter" o "button".
+ * @param {number} control Número de control MIDI.
+ * @return {string|null} Clave de Mixxx, o null si el control no está mapeado.
+ */
+VersaDeck.lookupKey = function (side, kind, control) {
+    var byControl = VersaDeck._index[side][kind];
+    return byControl[control] || null;
+};
+
+// ============================================================================
+// Entradas MIDI de los decks (destino resuelto en tiempo de ejecución).
+// ============================================================================
+
+/**
+ * CC de perillas y faders: se aplican en escala de parámetro (0-1).
+ * Handler genérico declarado con Script-Binding en el XML.
+ */
+VersaDeck.deckParameter = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+    var key = VersaDeck.lookupKey(side, "parameter", control);
+    if (!key) {
+        return;
+    }
+    engine.setParameter(VersaDeck.activeGroup(side), key, value / 127);
+};
+
+/**
+ * Botones de transporte y kills: valor binario 0/1.
+ * Handler genérico declarado con Script-Binding en el XML.
+ */
+VersaDeck.deckButton = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+    var key = VersaDeck.lookupKey(side, "button", control);
+    if (!key) {
+        return;
+    }
+    engine.setValue(VersaDeck.activeGroup(side), key, value >= 0x40 ? 1 : 0);
+};
+
+/**
+ * Botón SOURCE: alterna el lado entre U1 y U2 y actualiza LEDs y salidas.
+ * Solo actúa en la pulsación (valor 0 es la liberación).
+ */
+VersaDeck.sourceButton = function (channel, control, value, status, group) {
+    if (value === 0) {
+        return;
+    }
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+    VersaDeck._source[side] = VersaDeck._source[side] === "u1" ? "u2" : "u1";
+    VersaDeck.updateSourceLeds(side);
+    VersaDeck.connectOutputs(side);
+};
+
+// ============================================================================
+// Salidas MIDI (feedback de Mixxx al controlador).
+// ============================================================================
+
+/**
+ * Enciende el LED de la fuente activa y apaga el otro, en un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.updateSourceLeds = function (side) {
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName].note;
+    var active = VersaDeck._source[side];
+    VersaDeck.sendMidi(
+        status,
+        VersaDeckConfig.source.ledU1,
+        active === "u1" ? VersaDeckConfig.led.on : VersaDeckConfig.led.off
+    );
+    VersaDeck.sendMidi(
+        status,
+        VersaDeckConfig.source.ledU2,
+        active === "u2" ? VersaDeckConfig.led.on : VersaDeckConfig.led.off
+    );
+};
+
+/**
+ * Registra una conexión de salida para un lado y la guarda para reconectar.
+ * @param {string}   side     Lado del controlador ("a" o "b").
+ * @param {string}   group    Grupo de Mixxx.
+ * @param {string}   key      Clave del control de Mixxx.
+ * @param {function} callback Función invocada con el valor del control.
  * @return {object} Objeto de conexión devuelto por engine.makeConnection.
  */
-VersaDeck.addOutputConnection = function (group, key, callback) {
+VersaDeck.addSideConnection = function (side, group, key, callback) {
     var connection = engine.makeConnection(group, key, callback);
-    VersaDeck._connections.push(connection);
+    VersaDeck._outputs[side].push(connection);
     return connection;
+};
+
+/**
+ * Conecta los LEDs de un control al deck activo de un lado.
+ * @param {string} side         Lado del controlador ("a" o "b").
+ * @param {string} group        Grupo de Mixxx activo.
+ * @param {number} noteStatus   Byte de estado de nota del lado.
+ * @param {string} profileName  Perfil de códigos MIDI del lado.
+ * @param {string} functionName Nombre de la función en CONFIG.
+ */
+VersaDeck.addSideLed = function (side, group, noteStatus, profileName, functionName) {
+    var midino = VersaDeckConfig.control[profileName][functionName];
+    var key = VersaDeckConfig.mixxxKey.button[functionName];
+    VersaDeck.addSideConnection(side, group, key, function (value) {
+        VersaDeck.sendMidi(
+            noteStatus,
+            midino,
+            value >= VersaDeckConfig.behavior.ledMinimum
+                ? VersaDeckConfig.led.on
+                : VersaDeckConfig.led.off
+        );
+    });
+};
+
+/**
+ * Desconecta todas las salidas de un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.disconnectOutputs = function (side) {
+    while (VersaDeck._outputs[side].length > 0) {
+        var connection = VersaDeck._outputs[side].pop();
+        if (connection && typeof connection.disconnect === "function") {
+            connection.disconnect();
+        }
+    }
+};
+
+/**
+ * Reconecta medidor VU y LEDs de un lado al deck de Mixxx activo.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.connectOutputs = function (side) {
+    VersaDeck.disconnectOutputs(side);
+
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName];
+    var group = VersaDeck.activeGroup(side);
+
+    // Medidor VU del deck activo.
+    VersaDeck.addSideConnection(side, group, "vu_meter", function (value) {
+        VersaDeck.sendMidi(
+            status.cc,
+            VersaDeckConfig.control.vuMeter[profileName],
+            VersaDeck.toMidiValue(value)
+        );
+    });
+
+    // LEDs de cue, play y kills del deck activo.
+    for (var i = 0; i < VersaDeckConfig.ledFollowers.length; i++) {
+        VersaDeck.addSideLed(side, group, status.note, profileName, VersaDeckConfig.ledFollowers[i]);
+    }
 };
 
 // ============================================================================
@@ -151,33 +391,15 @@ VersaDeck.addOutputConnection = function (group, key, callback) {
 VersaDeck.init = function (id, debugging) {
     console.log("VersaDeck: init (id=" + id + ", debugging=" + debugging + ")");
 
-    // --- Salidas: medidores VU por deck (feedback Mixxx -> controlador) ---
+    VersaDeck.buildControlIndex();
 
-    // Deck 1: canal 1 (CC 0xB0), medidor en CC 0x01.
-    VersaDeck.addOutputConnection(
-        VersaDeckConfig.group.deck1,
-        "vu_meter",
-        function (value) {
-            VersaDeck.sendMidi(
-                VersaDeckConfig.status.deck1.cc,
-                VersaDeckConfig.control.vuMeter.deck1,
-                VersaDeck.toMidiValue(value)
-            );
-        }
-    );
+    // Estado inicial: cada lado arranca en U1.
+    VersaDeck._source = { a: "u1", b: "u1" };
 
-    // Deck 2: canal 3 (CC 0xB2), medidor en CC 0x01.
-    VersaDeck.addOutputConnection(
-        VersaDeckConfig.group.deck2,
-        "vu_meter",
-        function (value) {
-            VersaDeck.sendMidi(
-                VersaDeckConfig.status.deck2.cc,
-                VersaDeckConfig.control.vuMeter.deck2,
-                VersaDeck.toMidiValue(value)
-            );
-        }
-    );
+    for (var side in VersaDeckConfig.side) {
+        VersaDeck.connectOutputs(side);
+        VersaDeck.updateSourceLeds(side);
+    }
 
     console.log("VersaDeck: inicializado.");
 };
@@ -188,24 +410,20 @@ VersaDeck.init = function (id, debugging) {
 VersaDeck.shutdown = function () {
     console.log("VersaDeck: shutdown");
 
-    // Apagar los medidores VU del controlador.
-    VersaDeck.sendMidi(
-        VersaDeckConfig.status.deck1.cc,
-        VersaDeckConfig.control.vuMeter.deck1,
-        VersaDeckConfig.led.off
-    );
-    VersaDeck.sendMidi(
-        VersaDeckConfig.status.deck2.cc,
-        VersaDeckConfig.control.vuMeter.deck2,
-        VersaDeckConfig.led.off
-    );
+    for (var side in VersaDeckConfig.side) {
+        VersaDeck.disconnectOutputs(side);
 
-    // Desconectar todas las salidas registradas.
-    while (VersaDeck._connections.length > 0) {
-        var connection = VersaDeck._connections.pop();
-        if (connection && typeof connection.disconnect === "function") {
-            connection.disconnect();
-        }
+        var profileName = VersaDeckConfig.side[side].controls;
+        var status = VersaDeckConfig.status[profileName];
+
+        // Apagar medidor VU y LEDs de fuente del lado.
+        VersaDeck.sendMidi(
+            status.cc,
+            VersaDeckConfig.control.vuMeter[profileName],
+            VersaDeckConfig.led.off
+        );
+        VersaDeck.sendMidi(status.note, VersaDeckConfig.source.ledU1, VersaDeckConfig.led.off);
+        VersaDeck.sendMidi(status.note, VersaDeckConfig.source.ledU2, VersaDeckConfig.led.off);
     }
 
     console.log("VersaDeck: finalizado.");
