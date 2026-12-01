@@ -13,7 +13,7 @@
  * de ejecución, por eso esos controles están declarados en el XML con
  * `<Script-Binding/>` y no con un grupo fijo.
  *
- * Toda la configuración (códigos MIDI, grupos, canales, valores de LED y
+ * Toda la configuración (códigos MIDI, decks por lado, valores de LED y
  * banderas de comportamiento) vive en el bloque CONFIG, al principio de este
  * archivo. Corregir o actualizar un código MIDI requiere editar un solo lugar.
  *
@@ -23,25 +23,16 @@
  */
 
 // ============================================================================
-// CONFIG — centralice aquí códigos MIDI, grupos, canales, LEDs y banderas.
+// CONFIG — centralice aquí códigos MIDI, decks por lado, LEDs y banderas.
 // ============================================================================
 var VersaDeckConfig = {
-
-    // Canales MIDI del VersaDeck (canal 1 = Deck A, canal 3 = Deck B,
-    // canal 2 = mezclador central). Verificar en la unidad física.
-    channel: {
-        deck1: 1,
-        deck2: 3,
-        mixer: 2
-    },
 
     // Byte de estado MIDI por canal y tipo de mensaje.
     // El nibble bajo codifica el canal menos uno (canal 1 -> 0x0, canal 2 -> 0x1, etc.).
     // 0x9x = nota (botones), 0xBx = control change (faders/perillas).
     status: {
         deck1: { note: 0x90, cc: 0xB0 },
-        deck2: { note: 0x92, cc: 0xB2 },
-        mixer: { note: 0x91, cc: 0xB1 }
+        deck2: { note: 0x92, cc: 0xB2 }
     },
 
     // Cada lado físico del controlador y los dos decks de Mixxx a los que
@@ -53,16 +44,11 @@ var VersaDeckConfig = {
 
     // Botón SOURCE de cada lado y sus LEDs de fuente.
     // U1 es el LED propio del botón SOURCE; U2 es el LED auxiliar del manual.
-    // Verificar ambos en la unidad física antes de confiar en ellos.
+    // La nota del botón SOURCE de entrada se declara en el XML.
+    // Verificar ambos LEDs en la unidad física antes de confiar en ellos.
     source: {
-        note: 0x06,
         ledU1: 0x06,
         ledU2: 0x2C
-    },
-
-    // Grupos de Mixxx fijos (el mixer central no depende del deck activo).
-    group: {
-        master: "[Master]"
     },
 
     // Números de control (CC / nota MIDI) por función y perfil de deck.
@@ -93,12 +79,6 @@ var VersaDeckConfig = {
             killHigh:     0x24,
             killMid:      0x25,
             killLow:      0x26
-        },
-        mixer: {
-            crossfader:   0x30,   // Crossfader
-            masterGain:   0x31,   // Master Volume
-            headGain:     0x33,   // Volumen de audífonos
-            headMix:      0x34    // Mezcla Cue / Master en audífonos
         },
 
         // Medidores VU (salida de Mixxx hacia el controlador).
