@@ -130,6 +130,15 @@ var VersaDeckConfig = {
     // Controles con LED que deben seguir al deck activo del lado.
     ledFollowers: ["cueDefault", "play", "killHigh", "killMid", "killLow"],
 
+    // Botones que Mixxx trata como interruptor: solo se actúa en la pulsación.
+    // Enviar también la liberación los alternaría una segunda vez.
+    toggleButtons: {
+        play: true,
+        killHigh: true,
+        killMid: true,
+        killLow: true
+    },
+
     // Valores de LED enviados por MIDI.
     led: {
         off: 0x00,
@@ -203,7 +212,7 @@ VersaDeck.activeGroup = function (side) {
 };
 
 /**
- * Construye el índice control MIDI -> clave de Mixxx para cada lado.
+ * Construye el índice control MIDI -> función de CONFIG para cada lado.
  * Se hace una sola vez al inicializar.
  */
 VersaDeck.buildControlIndex = function () {
@@ -212,9 +221,8 @@ VersaDeck.buildControlIndex = function () {
         var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
         var index = { parameter: {}, button: {} };
         for (var kind in VersaDeckConfig.mixxxKey) {
-            var keys = VersaDeckConfig.mixxxKey[kind];
-            for (var fn in keys) {
-                index[kind][profile[fn]] = keys[fn];
+            for (var fn in VersaDeckConfig.mixxxKey[kind]) {
+                index[kind][profile[fn]] = fn;
             }
         }
         VersaDeck._index[side] = index;
@@ -222,13 +230,13 @@ VersaDeck.buildControlIndex = function () {
 };
 
 /**
- * Clave de Mixxx asociada a un control MIDI de un lado.
+ * Función de CONFIG asociada a un control MIDI de un lado.
  * @param {string} side    Lado del controlador ("a" o "b").
  * @param {string} kind    "parameter" o "button".
  * @param {number} control Número de control MIDI.
- * @return {string|null} Clave de Mixxx, o null si el control no está mapeado.
+ * @return {string|null} Nombre de la función, o null si no está mapeada.
  */
-VersaDeck.lookupKey = function (side, kind, control) {
+VersaDeck.lookupFunction = function (side, kind, control) {
     var byControl = VersaDeck._index[side][kind];
     return byControl[control] || null;
 };
@@ -246,15 +254,21 @@ VersaDeck.deckParameter = function (channel, control, value, status, group) {
     if (!side) {
         return;
     }
-    var key = VersaDeck.lookupKey(side, "parameter", control);
-    if (!key) {
+    var fn = VersaDeck.lookupFunction(side, "parameter", control);
+    if (!fn) {
         return;
     }
-    engine.setParameter(VersaDeck.activeGroup(side), key, value / 127);
+    engine.setParameter(
+        VersaDeck.activeGroup(side),
+        VersaDeckConfig.mixxxKey.parameter[fn],
+        value / 127
+    );
 };
 
 /**
  * Botones de transporte y kills: valor binario 0/1.
+ * Los interruptores (play, kills) solo actúan al pulsar; el resto envía
+ * también la liberación para respetar su comportamiento momentáneo.
  * Handler genérico declarado con Script-Binding en el XML.
  */
 VersaDeck.deckButton = function (channel, control, value, status, group) {
@@ -262,11 +276,19 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
     if (!side) {
         return;
     }
-    var key = VersaDeck.lookupKey(side, "button", control);
-    if (!key) {
+    var fn = VersaDeck.lookupFunction(side, "button", control);
+    if (!fn) {
         return;
     }
-    engine.setValue(VersaDeck.activeGroup(side), key, value >= 0x40 ? 1 : 0);
+    var isPress = value >= 0x40;
+    if (!isPress && VersaDeckConfig.toggleButtons[fn]) {
+        return;
+    }
+    engine.setValue(
+        VersaDeck.activeGroup(side),
+        VersaDeckConfig.mixxxKey.button[fn],
+        isPress ? 1 : 0
+    );
 };
 
 /**
