@@ -130,13 +130,17 @@ var VersaDeckConfig = {
     // Controles con LED que deben seguir al deck activo del lado.
     ledFollowers: ["cueDefault", "play", "killHigh", "killMid", "killLow"],
 
-    // Botones que Mixxx trata como interruptor: solo se actúa en la pulsación.
-    // Enviar también la liberación los alternaría una segunda vez.
-    toggleButtons: {
-        play: true,
-        killHigh: true,
-        killMid: true,
-        killLow: true
+    // Comportamiento de cada botón al pulsar/liberar:
+    //   "toggle"    -> Mixxx alterna con cada escritura de 1 (play).
+    //   "switch"    -> el script alterna leyendo el valor actual (kills).
+    //   "momentary" -> 1 al pulsar y 0 al soltar (cue, CUP).
+    buttonMode: {
+        play: "toggle",
+        killHigh: "switch",
+        killMid: "switch",
+        killLow: "switch",
+        cueDefault: "momentary",
+        cuePlay: "momentary"
     },
 
     // Valores de LED enviados por MIDI.
@@ -266,9 +270,8 @@ VersaDeck.deckParameter = function (channel, control, value, status, group) {
 };
 
 /**
- * Botones de transporte y kills: valor binario 0/1.
- * Los interruptores (play, kills) solo actúan al pulsar; el resto envía
- * también la liberación para respetar su comportamiento momentáneo.
+ * Botones de transporte y kills. El comportamiento depende de `buttonMode`:
+ * "toggle" y "switch" solo actúan al pulsar; "momentary" también al soltar.
  * Handler genérico declarado con Script-Binding en el XML.
  */
 VersaDeck.deckButton = function (channel, control, value, status, group) {
@@ -280,15 +283,27 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
     if (!fn) {
         return;
     }
+
     var isPress = value >= 0x40;
-    if (!isPress && VersaDeckConfig.toggleButtons[fn]) {
+    var mode = VersaDeckConfig.buttonMode[fn];
+    var targetGroup = VersaDeck.activeGroup(side);
+    var key = VersaDeckConfig.mixxxKey.button[fn];
+
+    if (mode === "momentary") {
+        engine.setValue(targetGroup, key, isPress ? 1 : 0);
         return;
     }
-    engine.setValue(
-        VersaDeck.activeGroup(side),
-        VersaDeckConfig.mixxxKey.button[fn],
-        isPress ? 1 : 0
-    );
+
+    if (!isPress) {
+        return;
+    }
+
+    if (mode === "switch") {
+        // Mixxx no alterna estos controles: se escribe el valor contrario.
+        engine.setValue(targetGroup, key, engine.getValue(targetGroup, key) > 0.5 ? 0 : 1);
+    } else {
+        engine.setValue(targetGroup, key, 1);
+    }
 };
 
 /**
@@ -343,6 +358,9 @@ VersaDeck.updateSourceLeds = function (side) {
 VersaDeck.addSideConnection = function (side, group, key, callback) {
     var connection = engine.makeConnection(group, key, callback);
     VersaDeck._outputs[side].push(connection);
+    // makeConnection no emite el valor actual al conectar: se envía una vez
+    // para que VU y LEDs no conserven el estado del deck anterior.
+    callback(engine.getValue(group, key));
     return connection;
 };
 
