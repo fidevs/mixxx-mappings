@@ -263,6 +263,10 @@ VersaDeck._index = {};
 VersaDeck._bankByControl = {};
 VersaDeck._shiftBankByControl = {};
 
+// Último valor MIDI aplicado por lado, grupo y control. Evita llamar a
+// engine.setParameter cuando el fader/perilla repite el mismo valor.
+VersaDeck._lastParameterValue = { a: {}, b: {} };
+
 // Conexiones de salida por lado, para poder reconectarlas al cambiar de deck,
 // capa o página.
 VersaDeck._outputs = { a: [], b: [] };
@@ -641,8 +645,22 @@ VersaDeck.deckParameter = function (channel, control, value, status, group) {
     if (!fn) {
         return;
     }
+
+    // El destino depende de SOURCE, por eso se ignora `group` y se resuelve
+    // el grupo activo. El caché se separa por grupo para que al cambiar de
+    // deck el mismo valor MIDI sí se aplique al deck nuevo.
+    var targetGroup = VersaDeck.activeGroup(side);
+    var cache = VersaDeck._lastParameterValue[side][targetGroup];
+    if (!cache) {
+        cache = VersaDeck._lastParameterValue[side][targetGroup] = {};
+    }
+    if (cache[control] === value) {
+        return;
+    }
+    cache[control] = value;
+
     engine.setParameter(
-        VersaDeck.activeGroup(side),
+        targetGroup,
         VersaDeckConfig.mixxxKey.parameter[fn],
         value / 127
     );
@@ -1210,6 +1228,7 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck._layer = "general";
     VersaDeck._page = { a: 1, b: 1 };
     VersaDeck._shift = { a: false, b: false };
+    VersaDeck._lastParameterValue = { a: {}, b: {} };
 
     for (var side in VersaDeckConfig.side) {
         VersaDeck.connectOutputs(side);
