@@ -258,6 +258,11 @@ VersaDeck._shift = { a: false, b: false };
 // Índice control MIDI -> clave de Mixxx, construido desde CONFIG en init().
 VersaDeck._index = {};
 
+// Mapas inversos: código MIDI de bank -> número de bank (1-4), construidos
+// desde CONFIG en init(). Evitan recorrer CONFIG en cada pulsación.
+VersaDeck._bankByControl = {};
+VersaDeck._shiftBankByControl = {};
+
 // Conexiones de salida por lado, para poder reconectarlas al cambiar de deck,
 // capa o página.
 VersaDeck._outputs = { a: [], b: [] };
@@ -530,6 +535,28 @@ VersaDeck.buildControlIndex = function () {
 };
 
 /**
+ * Construye los mapas inversos código MIDI -> número de bank (1-4) a partir
+ * de CONFIG. Se hace una sola vez al inicializar.
+ */
+VersaDeck.buildBankMaps = function () {
+    VersaDeck._bankByControl = {};
+    VersaDeck._shiftBankByControl = {};
+
+    for (var bankName in VersaDeckConfig.bank) {
+        var n = parseInt(bankName.replace("bank", ""), 10);
+        if (!isNaN(n)) {
+            VersaDeck._bankByControl[VersaDeckConfig.bank[bankName]] = n;
+        }
+    }
+    for (var shiftBankName in VersaDeckConfig.shiftBank) {
+        var shiftNumber = parseInt(shiftBankName.replace("bank", ""), 10);
+        if (!isNaN(shiftNumber)) {
+            VersaDeck._shiftBankByControl[VersaDeckConfig.shiftBank[shiftBankName]] = shiftNumber;
+        }
+    }
+};
+
+/**
  * Función de CONFIG asociada a un control MIDI de un lado.
  * @param {string} side    Lado del controlador ("a" o "b").
  * @param {string} kind    "parameter" o "button".
@@ -768,18 +795,9 @@ VersaDeck.deckBank = function (channel, control, value, status, group) {
         return;
     }
 
-    // Identificar qué bank es (1-4) por su código MIDI.
-    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
-    var bankNumber = null;
-    for (var bankName in VersaDeckConfig.bank) {
-        if (VersaDeckConfig.bank[bankName] === control) {
-            var n = parseInt(bankName.replace("bank", ""), 10);
-            if (!isNaN(n)) {
-                bankNumber = n;
-            }
-        }
-    }
-    if (bankNumber === null) {
+    // Identificar qué bank es (1-4) por su código MIDI (mapa inverso O(1)).
+    var bankNumber = VersaDeck._bankByControl[control];
+    if (bankNumber === undefined) {
         return;
     }
 
@@ -821,17 +839,10 @@ VersaDeck.shiftBank = function (channel, control, value, status, group) {
         return;
     }
 
-    // Identificar qué bank es (1-4) por su código MIDI en capa shift.
-    var bankNumber = null;
-    for (var bankName in VersaDeckConfig.shiftBank) {
-        if (VersaDeckConfig.shiftBank[bankName] === control) {
-            var n = parseInt(bankName.replace("bank", ""), 10);
-            if (!isNaN(n)) {
-                bankNumber = n;
-            }
-        }
-    }
-    if (bankNumber === null) {
+    // Identificar qué bank es (1-4) por su código MIDI en capa shift
+    // (mapa inverso O(1)).
+    var bankNumber = VersaDeck._shiftBankByControl[control];
+    if (bankNumber === undefined) {
         return;
     }
 
@@ -1192,6 +1203,7 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck.debug("VersaDeck: init (id=" + id + ", debugging=" + debugging + ")");
 
     VersaDeck.buildControlIndex();
+    VersaDeck.buildBankMaps();
 
     // Estado inicial: cada lado arranca en U1, capa General, página 1.
     VersaDeck._source = { a: "u1", b: "u1" };
