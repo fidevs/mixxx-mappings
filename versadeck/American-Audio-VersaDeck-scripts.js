@@ -243,8 +243,6 @@ var VersaDeckConfig = {
 // ============================================================================
 var VersaDeck = {};
 
-var VERSION = 1.0;
-
 // Deck de Mixxx activo por lado del controlador ("u1" o "u2").
 VersaDeck._source = { a: "u1", b: "u1" };
 
@@ -975,21 +973,6 @@ VersaDeck.updateAllBankLeds = function () {
     for (var side in VersaDeckConfig.side) {
         VersaDeck.updateSideBankLeds(side);
     }
-};
-
-/**
- * Registra una conexión de salida para un lado y la guarda para reconectar.
- * @param {string}   side     Lado del controlador ("a" o "b").
- * @param {string}   group    Grupo de Mixxx.
- * @param {string}   key      Clave del control de Mixxx.
- * @param {function} callback Función invocada con el valor del control.
- * @return {object} Objeto de conexión devuelto por engine.makeConnection.
- */
-VersaDeck.addSideConnection = function (side, group, key, callback) {
-    var connection = engine.makeConnection(group, key, callback);
-    VersaDeck._outputs[side].push(connection);
-    callback(engine.getValue(group, key));
-    return connection;
 };
 
 /**
