@@ -212,6 +212,47 @@
                 </options>
             </control>
 
+            <!-- Channel 1: Banks con Shift (TAP) mantenido -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x90</status>
+                <midino>0x47</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x90</status>
+                <midino>0x48</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x90</status>
+                <midino>0x49</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x90</status>
+                <midino>0x4A</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
             <!-- =========================================================
                  PLAYER B / DECK 2
                  MIDI channel 3
@@ -411,6 +452,47 @@
                 <key>VersaDeck.shiftButton</key>
                 <status>0x92</status>
                 <midino>0x21</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Banks con Shift (TAP) mantenido -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x92</status>
+                <midino>0x47</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x92</status>
+                <midino>0x48</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x92</status>
+                <midino>0x49</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.shiftBank</key>
+                <status>0x92</status>
+                <midino>0x4A</midino>
                 <options>
                     <Script-Binding/>
                 </options>

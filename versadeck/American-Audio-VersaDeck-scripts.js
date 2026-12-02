@@ -158,39 +158,32 @@ var VersaDeckConfig = {
             set5:      "hotcue_5_set",
             set6:      "hotcue_6_set",
             set7:      "hotcue_7_set",
-            set8:      "hotcue_8_set"
+            set8:      "hotcue_8_set",
+            status1:   "hotcue_1_status",
+            status2:   "hotcue_2_status",
+            status3:   "hotcue_3_status",
+            status4:   "hotcue_4_status",
+            status5:   "hotcue_5_status",
+            status6:   "hotcue_6_status",
+            status7:   "hotcue_7_status",
+            status8:   "hotcue_8_status"
         },
         sampler: {
             play:           "play",
             trackLoaded:    "track_loaded",
             playIndicator:  "play_indicator",
-            startPlay:      "start_play"
+            startPlay:      "start_play",
+            stop:           "stop"
         }
     },
 
-    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue activate.
-    // Usado en capa Decks para traducir bank -> hotcue número.
-    hotcueActivateByBank: {
-        1: "activate1",
-        2: "activate2",
-        3: "activate3",
-        4: "activate4"
-    },
-
-    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue clear.
-    hotcueClearByBank: {
-        1: "clear1",
-        2: "clear2",
-        3: "clear3",
-        4: "clear4"
-    },
-
-    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue set (estado).
-    hotcueSetByBank: {
-        1: "set1",
-        2: "set2",
-        3: "set3",
-        4: "set4"
+    // Códigos MIDI de los Banks cuando Shift (TAP) está mantenido.
+    // El controlador cambia de capa y emite estos notes en lugar de 0x08-0x0B.
+    shiftBank: {
+        bank1: 0x47,
+        bank2: 0x48,
+        bank3: 0x49,
+        bank4: 0x4A
     },
 
     // Controles con LED que deben seguir al deck activo del lado.
@@ -477,12 +470,12 @@ VersaDeck.hotcueClearKeyForBank = function (bankNumber, page) {
  * y una página.
  * @param {number} bankNumber Número de bank (1-4).
  * @param {number} page Página de hotcue (1 o 2).
- * @return {string} Clave de mixxxKey.hotcue (ej. "set5").
+ * @return {string} Clave de mixxxKey.hotcue (ej. "status5").
  */
-VersaDeck.hotcueSetKeyForBank = function (bankNumber, page) {
+VersaDeck.hotcueStatusKeyForBank = function (bankNumber, page) {
     var offset = (page === 2) ? 4 : 0;
     var hotcueNumber = bankNumber + offset;
-    var keyName = "set" + hotcueNumber;
+    var keyName = "status" + hotcueNumber;
     return keyName;
 };
 
@@ -680,6 +673,52 @@ VersaDeck.deckBank = function (channel, control, value, status, group) {
     }
 };
 
+/**
+ * Bank con Shift (TAP) mantenido: el controlador cambia de capa y emite
+ * los notes 0x47-0x4A. En capa Decks quita el hotcue del número/página
+ * correspondiente; en capa General detiene el sample del bank.
+ */
+VersaDeck.shiftBank = function (channel, control, value, status, group) {
+    console.log("VersaDeck: shiftBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
+    if (value === 0) {
+        return;
+    }
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    // Identificar qué bank es (1-4) por su código MIDI en capa shift.
+    var bankNumber = null;
+    for (var bankName in VersaDeckConfig.shiftBank) {
+        if (VersaDeckConfig.shiftBank[bankName] === control) {
+            var n = parseInt(bankName.replace("bank", ""), 10);
+            if (!isNaN(n)) {
+                bankNumber = n;
+            }
+        }
+    }
+    if (bankNumber === null) {
+        return;
+    }
+
+    if (VersaDeck._layer === "general") {
+        // Capa General: detener el sample global del bank.
+        var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
+        engine.setValue("[Sampler" + sampleNum + "]", VersaDeckConfig.mixxxKey.sampler.stop, 1);
+        return;
+    }
+
+    // Capa Decks: quitar el hotcue del deck activo.
+    var page = VersaDeck._page[side];
+    var clearKey = VersaDeck.hotcueClearKeyForBank(bankNumber, page);
+    engine.setValue(
+        VersaDeck.activeGroup(side),
+        VersaDeckConfig.mixxxKey.hotcue[clearKey],
+        1
+    );
+};
+
 // ============================================================================
 // Salidas MIDI (feedback de Mixxx al controlador).
 // ============================================================================
@@ -777,10 +816,10 @@ VersaDeck.updateSideBankLeds = function (side) {
                     : VersaDeckConfig.bankLed.green.on;
             }
         } else {
-            // Capa Decks: LED según si hay hotcue configurado en ese número.
-            var setKey = VersaDeck.hotcueSetKeyForBank(bankNumber, page);
+            // Capa Decks: LED según el estado del hotcue (0 = vacío, 1/2 = configurado).
+            var statusKey = VersaDeck.hotcueStatusKeyForBank(bankNumber, page);
             var targetGroup = VersaDeck.activeGroup(side);
-            var isSet = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[setKey]);
+            var isSet = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[statusKey]);
             if (isSet > 0.5) {
                 ledValue = page === 1
                     ? VersaDeckConfig.bankLed.green.on
@@ -892,10 +931,10 @@ VersaDeck.connectOutputs = function (side) {
     }
 
     if (layer === "decks") {
-        // En capa Decks: conectar hotcue_set de cada bank para reflejar en LEDs.
+        // En capa Decks: conectar hotcue_X_status de cada bank para reflejar en LEDs.
         for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
-            var setKey = VersaDeck.hotcueSetKeyForBank(bankNumber, page);
-            var mixxxKey = VersaDeckConfig.mixxxKey.hotcue[setKey];
+            var statusKey = VersaDeck.hotcueStatusKeyForBank(bankNumber, page);
+            var mixxxKey = VersaDeckConfig.mixxxKey.hotcue[statusKey];
             VersaDeck.addSideConnection(side, group, mixxxKey, (function (bn, pg) {
                 return function (value) {
                     var midino = VersaDeckConfig.bank["bank" + bn];
