@@ -271,6 +271,13 @@ VersaDeck._globalOutputs = [];
 // detenerlos al cambiar de estado o al cerrar el mapping.
 VersaDeck._blinkTimers = {};
 
+// Conexiones del LED TAP a los controles del deck activo (bpm y play).
+VersaDeck._bpmConnections = { a: null, b: null };
+
+// Intervalo actual (ms) del parpadeo del LED TAP por lado, para no reiniciar
+// el timer si el BPM no cambia.
+VersaDeck._tapIntervals = { a: 0, b: 0 };
+
 /**
  * Envía un mensaje MIDI corto al controlador.
  * @param {number} status  Byte de estado MIDI (ej. 0xB0).
@@ -348,6 +355,90 @@ VersaDeck.stopAllBlinks = function () {
         var control = parseInt(parts[1], 10);
         VersaDeck.stopBlink(status, control);
     }
+};
+
+/**
+ * Intervalo de parpadeo (ms) para un BPM dado: una pulsación por beat.
+ * Redondea el BPM para que pequeñas variaciones (pitch) no reinicien el timer.
+ * Sin BPM (0) usa el intervalo por defecto del CONFIG.
+ * @param {number} bpm Tempo del deck activo.
+ * @return {number} Intervalo en milisegundos.
+ */
+VersaDeck.tapIntervalForBpm = function (bpm) {
+    if (bpm <= 0) {
+        return VersaDeckConfig.behavior.blinkIntervalMs;
+    }
+    return Math.round(60000 / Math.round(bpm));
+};
+
+/**
+ * Intervalo del LED TAP para un lado: al ritmo del deck solo si está
+ * reproduciendo y tiene BPM; en caso contrario, el intervalo por defecto.
+ * @param {string} side Lado del controlador ("a" o "b").
+ * @return {number} Intervalo en milisegundos.
+ */
+VersaDeck.tapIntervalForSide = function (side) {
+    var group = VersaDeck.activeGroup(side);
+    var playing = engine.getValue(group, "play");
+    if (playing > 0.5) {
+        return VersaDeck.tapIntervalForBpm(engine.getValue(group, "bpm"));
+    }
+    return VersaDeckConfig.behavior.blinkIntervalMs;
+};
+
+/**
+ * Detiene el parpadeo del LED TAP de un lado y suelta sus conexiones
+ * (BPM y play) del deck activo.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.stopTapBlink = function (side) {
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName].note;
+    VersaDeck.stopBlink(status, VersaDeckConfig.layer.shift);
+
+    var connections = VersaDeck._bpmConnections[side];
+    if (connections) {
+        for (var i = 0; i < connections.length; i++) {
+            connections[i].disconnect();
+        }
+        VersaDeck._bpmConnections[side] = null;
+    }
+    VersaDeck._tapIntervals[side] = 0;
+};
+
+/**
+ * Parpadea el LED TAP de un lado al ritmo del deck activo mientras
+ * esté reproduciendo. Si cambia el BPM o el estado de reproducción,
+ * reinicia el timer con el nuevo intervalo.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.startTapBlink = function (side) {
+    VersaDeck.stopTapBlink(side);
+
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName].note;
+    var control = VersaDeckConfig.layer.shift;
+    var group = VersaDeck.activeGroup(side);
+    var interval = VersaDeck.tapIntervalForSide(side);
+
+    VersaDeck.startBlink(status, control, interval, VersaDeckConfig.led.on);
+    VersaDeck._tapIntervals[side] = interval;
+
+    // Ajustar el parpadeo cuando cambie el BPM o el estado de reproducción.
+    var update = function () {
+        var newInterval = VersaDeck.tapIntervalForSide(side);
+        // Evitar reinicios continuos por variaciones pequeñas del BPM.
+        if (Math.abs(newInterval - VersaDeck._tapIntervals[side]) < 10) {
+            return;
+        }
+        VersaDeck._tapIntervals[side] = newInterval;
+        VersaDeck.startBlink(status, control, newInterval, VersaDeckConfig.led.on);
+    };
+
+    VersaDeck._bpmConnections[side] = [
+        engine.makeConnection(group, "bpm", update),
+        engine.makeConnection(group, "play", update)
+    ];
 };
 
 /**
@@ -565,6 +656,11 @@ VersaDeck.sourceButton = function (channel, control, value, status, group) {
     VersaDeck._source[side] = VersaDeck._source[side] === "u1" ? "u2" : "u1";
     VersaDeck.updateSourceLeds(side);
     VersaDeck.connectOutputs(side);
+
+    // El LED TAP sigue el BPM del deck recién seleccionado.
+    if (!VersaDeck._shift[side]) {
+        VersaDeck.startTapBlink(side);
+    }
 };
 
 /**
@@ -581,6 +677,8 @@ VersaDeck.relayButton = function (channel, control, value, status, group) {
     // Reconectar outputs de ambos lados porque la capa cambia.
     for (var side in VersaDeckConfig.side) {
         VersaDeck.connectOutputs(side);
+        // El LED de 0D depende de la capa.
+        VersaDeck.updateButton0DLed(side);
     }
     // Reconectar outputs globales (samples ↔ hotcues) según la capa.
     VersaDeck.connectGlobalOutputs();
@@ -589,11 +687,15 @@ VersaDeck.relayButton = function (channel, control, value, status, group) {
 
 /**
  * Botón 0D: alterna la página de hotcue (1 <-> 2) del lado correspondiente.
- * Solo actúa en la pulsación.
+ * Solo actúa en la pulsación y solo en capa Decks.
  */
 VersaDeck.button0D = function (channel, control, value, status, group) {
-    console.log("VersaDeck: button0D ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
+    console.log("VersaDeck: button0D ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
     if (value === 0) {
+        return;
+    }
+    if (VersaDeck._layer === "general") {
+        // En capa General el botón 0D no se usa.
         return;
     }
     var side = VersaDeck.sideForChannel(channel);
@@ -607,8 +709,9 @@ VersaDeck.button0D = function (channel, control, value, status, group) {
 };
 
 /**
- * Botón Shift: activa/desactiva el modo shift del lado correspondiente.
- * En modo shift, presionar un bank quita el hotcue en lugar de activarlo.
+ * Botón Shift (TAP): activa/desactiva el modo shift del lado correspondiente.
+ * LED TAP: parpadea al ritmo del deck mientras no está presionado y queda
+ * fijo encendido mientras Shift está activo.
  * Placeholder: usa el código TAP (0x21), verificar en unidad física.
  */
 VersaDeck.shiftButton = function (channel, control, value, status, group) {
@@ -619,6 +722,23 @@ VersaDeck.shiftButton = function (channel, control, value, status, group) {
     }
     var isPress = value >= 0x40;
     VersaDeck._shift[side] = isPress;
+
+    var profileName = VersaDeckConfig.side[side].controls;
+    var ledStatus = VersaDeckConfig.status[profileName].note;
+    var ledControl = VersaDeckConfig.layer.shift;
+
+    if (isPress) {
+        // Shift activo: LED TAP fijo encendido, sin seguir el BPM.
+        VersaDeck.stopTapBlink(side);
+        VersaDeck.sendMidi(ledStatus, ledControl, VersaDeckConfig.led.on);
+    } else {
+        // Shift suelto: LED TAP parpadea al ritmo del deck activo.
+        VersaDeck.startTapBlink(side);
+    }
+
+    // Con Shift activo los banks se muestran en rojo; al soltarlo,
+    // recuperan su estado normal.
+    VersaDeck.updateSideBankLeds(side);
 };
 
 /**
@@ -766,13 +886,21 @@ VersaDeck.updateRelayLed = function () {
 };
 
 /**
- * Enciende siempre el LED del botón 0D de un lado.
+ * LED del botón 0D de un lado: apagado en capa General; fijo en página 1
+ * y parpadeando en página 2 dentro de la capa Decks.
  * @param {string} side Lado del controlador ("a" o "b").
  */
 VersaDeck.updateButton0DLed = function (side) {
     var profileName = VersaDeckConfig.side[side].controls;
     var status = VersaDeckConfig.status[profileName].note;
     var control = VersaDeckConfig.layer.button0D;
+
+    if (VersaDeck._layer === "general") {
+        // En capa General el botón 0D no se usa: LED apagado.
+        VersaDeck.stopBlink(status, control);
+        return;
+    }
+
     var page = VersaDeck._page[side];
     if (page === 2) {
         // Parpadeo en página 2.
@@ -798,12 +926,16 @@ VersaDeck.updateSideBankLeds = function (side) {
     var status = VersaDeckConfig.status[profileName].note;
     var layer = VersaDeck._layer;
     var page = VersaDeck._page[side];
+    var shift = VersaDeck._shift[side];
 
     for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
         var midino = VersaDeckConfig.bank["bank" + bankNumber];
         var ledValue = VersaDeckConfig.led.off;
 
-        if (layer === "general") {
+        if (shift) {
+            // Shift activo: todos los banks en rojo fijo, sin importar la capa.
+            ledValue = VersaDeckConfig.bankLed.red.on;
+        } else if (layer === "general") {
             // Capa General: LED verde según si el sample tiene audio cargado.
             var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
             var samplerGroup = "[Sampler" + sampleNum + "]";
@@ -816,7 +948,8 @@ VersaDeck.updateSideBankLeds = function (side) {
                     : VersaDeckConfig.bankLed.green.on;
             }
         } else {
-            // Capa Decks: LED según el estado del hotcue (0 = vacío, 1/2 = configurado).
+            // Capa Decks: fijo si hay hotcue (0 = vacío, 1/2 = configurado),
+            // blink verde/rojo si el hotcue de esa página está vacío.
             var statusKey = VersaDeck.hotcueStatusKeyForBank(bankNumber, page);
             var targetGroup = VersaDeck.activeGroup(side);
             var isSet = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[statusKey]);
@@ -824,6 +957,10 @@ VersaDeck.updateSideBankLeds = function (side) {
                 ledValue = page === 1
                     ? VersaDeckConfig.bankLed.green.on
                     : VersaDeckConfig.bankLed.red.on;
+            } else {
+                ledValue = page === 1
+                    ? VersaDeckConfig.bankLed.green.blink
+                    : VersaDeckConfig.bankLed.red.blink;
             }
         }
 
@@ -938,11 +1075,19 @@ VersaDeck.connectOutputs = function (side) {
             VersaDeck.addSideConnection(side, group, mixxxKey, (function (bn, pg) {
                 return function (value) {
                     var midino = VersaDeckConfig.bank["bank" + bn];
-                    var ledValue = VersaDeckConfig.led.off;
-                    if (value > 0.5) {
+                    var ledValue;
+                    if (VersaDeck._shift[side]) {
+                        // Shift activo: rojo fijo.
+                        ledValue = VersaDeckConfig.bankLed.red.on;
+                    } else if (value > 0.5) {
                         ledValue = pg === 1
                             ? VersaDeckConfig.bankLed.green.on
                             : VersaDeckConfig.bankLed.red.on;
+                    } else {
+                        // Hotcue vacío: blink verde/rojo según la página.
+                        ledValue = pg === 1
+                            ? VersaDeckConfig.bankLed.green.blink
+                            : VersaDeckConfig.bankLed.red.blink;
                     }
                     VersaDeck.sendMidi(status.note, midino, ledValue);
                 };
@@ -977,6 +1122,11 @@ VersaDeck.connectGlobalOutputs = function () {
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
                         var midino = VersaDeckConfig.bank["bank" + bankNumber];
+                        if (VersaDeck._shift[side]) {
+                            // Shift activo: mantener el bank en rojo fijo.
+                            VersaDeck.sendMidi(status, midino, VersaDeckConfig.bankLed.red.on);
+                            return;
+                        }
                         var ledValue = value > 0.5
                             ? VersaDeckConfig.bankLed.green.on
                             : VersaDeckConfig.led.off;
@@ -1006,6 +1156,11 @@ VersaDeck.connectGlobalOutputs = function () {
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
                         var midino = VersaDeckConfig.bank["bank" + bankNumber];
+                        if (VersaDeck._shift[side]) {
+                            // Shift activo: mantener el bank en rojo fijo.
+                            VersaDeck.sendMidi(status, midino, VersaDeckConfig.bankLed.red.on);
+                            return;
+                        }
                         var loaded = engine.getValue(
                             "[Sampler" + sn + "]",
                             VersaDeckConfig.mixxxKey.sampler.trackLoaded
@@ -1049,6 +1204,8 @@ VersaDeck.init = function (id, debugging) {
         VersaDeck.connectOutputs(side);
         VersaDeck.updateSourceLeds(side);
         VersaDeck.updateButton0DLed(side);
+        // LED TAP: parpadea al ritmo del deck activo.
+        VersaDeck.startTapBlink(side);
     }
 
     VersaDeck.connectGlobalOutputs();
@@ -1069,6 +1226,8 @@ VersaDeck.shutdown = function () {
 
     for (var side in VersaDeckConfig.side) {
         VersaDeck.disconnectOutputs(side);
+        // Detener el parpadeo del TAP y soltar su conexión al BPM.
+        VersaDeck.stopTapBlink(side);
 
         var profileName = VersaDeckConfig.side[side].controls;
         var status = VersaDeckConfig.status[profileName];
@@ -1089,10 +1248,15 @@ VersaDeck.shutdown = function () {
                 VersaDeckConfig.led.off
             );
         }
-        // Apagar LED de 0D.
+        // Apagar LED de 0D y del TAP.
         VersaDeck.sendMidi(
             status.note,
             VersaDeckConfig.layer.button0D,
+            VersaDeckConfig.led.off
+        );
+        VersaDeck.sendMidi(
+            status.note,
+            VersaDeckConfig.layer.shift,
             VersaDeckConfig.led.off
         );
     }
