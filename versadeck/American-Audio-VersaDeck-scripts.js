@@ -236,7 +236,11 @@ var VersaDeckConfig = {
     behavior: {
         // Valor mínimo (escala 0-1 de Mixxx) a partir del cual un LED
         // se considera encendido.
-        ledMinimum: 0.5
+        ledMinimum: 0.5,
+
+        // Intervalo (ms) del parpadeo de LEDs. Se usa para blink de Relay,
+        // 0D y cualquier otro LED que parpadee.
+        blinkIntervalMs: 500
     }
 };
 
@@ -269,6 +273,10 @@ VersaDeck._outputs = { a: [], b: [] };
 // Conexiones de salida globales (samples, capa), no vinculadas a un lado.
 VersaDeck._globalOutputs = [];
 
+// Timers de parpadeo activos, indexados por "status:control" para poder
+// detenerlos al cambiar de estado o al cerrar el mapping.
+VersaDeck._blinkTimers = {};
+
 /**
  * Envía un mensaje MIDI corto al controlador.
  * @param {number} status  Byte de estado MIDI (ej. 0xB0).
@@ -287,6 +295,65 @@ VersaDeck.sendMidi = function (status, control, value) {
  */
 VersaDeck.toMidiValue = function (value) {
     return Math.round(Math.max(0, Math.min(1, value)) * 127);
+};
+
+/**
+ * Clave única para identificar un timer de parpadeo por status y control.
+ * @param {number} status  Byte de estado MIDI.
+ * @param {number} control Número de control o nota MIDI.
+ * @return {string} Clave del timer.
+ */
+VersaDeck.blinkTimerKey = function (status, control) {
+    return status + ":" + control;
+};
+
+/**
+ * Inicia el parpadeo de un LED alternando entre encendido y apagado.
+ * @param {number} status       Byte de estado MIDI del LED.
+ * @param {number} control      Número de control o nota MIDI del LED.
+ * @param {number} intervalMs   Intervalo entre cambios de estado (ms).
+ * @param {number} valueOn      Valor MIDI para el estado encendido.
+ * @param {number} valueOff     Valor MIDI para el estado apagado (por defecto 0x00).
+ */
+VersaDeck.startBlink = function (status, control, intervalMs, valueOn, valueOff) {
+    VersaDeck.stopBlink(status, control);
+    var valueOffDefault = valueOff !== undefined ? valueOff : VersaDeckConfig.led.off;
+    var state = false;
+    var toggle = function () {
+        state = !state;
+        VersaDeck.sendMidi(status, control, state ? valueOn : valueOffDefault);
+    };
+    // Envía el primer estado inmediatamente.
+    toggle();
+    var timerId = engine.beginTimer(intervalMs, toggle, false);
+    VersaDeck._blinkTimers[VersaDeck.blinkTimerKey(status, control)] = timerId;
+};
+
+/**
+ * Detiene el parpadeo de un LED y lo apaga.
+ * @param {number} status  Byte de estado MIDI del LED.
+ * @param {number} control Número de control o nota MIDI del LED.
+ */
+VersaDeck.stopBlink = function (status, control) {
+    var key = VersaDeck.blinkTimerKey(status, control);
+    var timerId = VersaDeck._blinkTimers[key];
+    if (timerId) {
+        engine.stopTimer(timerId);
+        delete VersaDeck._blinkTimers[key];
+    }
+    VersaDeck.sendMidi(status, control, VersaDeckConfig.led.off);
+};
+
+/**
+ * Detiene todos los timers de parpadeo activos.
+ */
+VersaDeck.stopAllBlinks = function () {
+    for (var key in VersaDeck._blinkTimers) {
+        var parts = key.split(":");
+        var status = parseInt(parts[0], 10);
+        var control = parseInt(parts[1], 10);
+        VersaDeck.stopBlink(status, control);
+    }
 };
 
 /**
@@ -634,13 +701,21 @@ VersaDeck.updateSourceLeds = function (side) {
  */
 VersaDeck.updateRelayLed = function () {
     var status = VersaDeckConfig.status.mixer.note;
+    var control = VersaDeckConfig.layer.relay;
     var isDecks = VersaDeck._layer === "decks";
-    // LED del Relay: encendido fijo en capa General, blink en capa Decks.
-    VersaDeck.sendMidi(
-        status,
-        VersaDeckConfig.layer.relay,
-        isDecks ? VersaDeckConfig.bankLed.green.blink : VersaDeckConfig.led.on
-    );
+    if (isDecks) {
+        // Parpadeo en capa Decks.
+        VersaDeck.startBlink(
+            status,
+            control,
+            VersaDeckConfig.behavior.blinkIntervalMs,
+            VersaDeckConfig.led.on
+        );
+    } else {
+        // Encendido fijo en capa General.
+        VersaDeck.stopBlink(status, control);
+        VersaDeck.sendMidi(status, control, VersaDeckConfig.led.on);
+    }
 };
 
 /**
@@ -650,13 +725,21 @@ VersaDeck.updateRelayLed = function () {
 VersaDeck.updateButton0DLed = function (side) {
     var profileName = VersaDeckConfig.side[side].controls;
     var status = VersaDeckConfig.status[profileName].note;
+    var control = VersaDeckConfig.layer.button0D;
     var page = VersaDeck._page[side];
-    // LED de 0D: encendido fijo en página 1, blink en página 2.
-    VersaDeck.sendMidi(
-        status,
-        VersaDeckConfig.layer.button0D,
-        page === 2 ? VersaDeckConfig.bankLed.green.blink : VersaDeckConfig.led.on
-    );
+    if (page === 2) {
+        // Parpadeo en página 2.
+        VersaDeck.startBlink(
+            status,
+            control,
+            VersaDeckConfig.behavior.blinkIntervalMs,
+            VersaDeckConfig.led.on
+        );
+    } else {
+        // Encendido fijo en página 1.
+        VersaDeck.stopBlink(status, control);
+        VersaDeck.sendMidi(status, control, VersaDeckConfig.led.on);
+    }
 };
 
 /**
@@ -934,6 +1017,9 @@ VersaDeck.init = function (id, debugging) {
 // ============================================================================
 VersaDeck.shutdown = function () {
     console.log("VersaDeck: shutdown");
+
+    // Detener todos los parpadeos activos antes de apagar LEDs.
+    VersaDeck.stopAllBlinks();
 
     for (var side in VersaDeckConfig.side) {
         VersaDeck.disconnectOutputs(side);
