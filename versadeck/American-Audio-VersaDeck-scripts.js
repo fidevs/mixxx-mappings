@@ -276,6 +276,21 @@ VersaDeck._bpmConnections = { a: null, b: null };
 // el timer si el BPM no cambia.
 VersaDeck._tapIntervals = { a: 0, b: 0 };
 
+// Bandera de depuración: la fija init() con el parámetro `debugging`.
+// Cuando está apagada, los handlers no escriben en consola.
+VersaDeck._debugging = false;
+
+/**
+ * Log de depuración condicionado a la bandera de init().
+ * Evita llamadas a console.log en cada evento MIDI cuando no se depura.
+ * @param {string} message Mensaje a registrar.
+ */
+VersaDeck.debug = function (message) {
+    if (VersaDeck._debugging) {
+        console.log(message);
+    }
+};
+
 /**
  * Envía un mensaje MIDI corto al controlador.
  * @param {number} status  Byte de estado MIDI (ej. 0xB0).
@@ -643,7 +658,7 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
  * Solo actúa en la pulsación (valor 0 es la liberación).
  */
 VersaDeck.sourceButton = function (channel, control, value, status, group) {
-    console.log("VersaDeck: sourceButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
+    VersaDeck.debug("VersaDeck: sourceButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     if (value === 0) {
         return;
     }
@@ -666,7 +681,7 @@ VersaDeck.sourceButton = function (channel, control, value, status, group) {
  * Es un control global (canal del mezclador central).
  */
 VersaDeck.relayButton = function (channel, control, value, status, group) {
-    console.log("VersaDeck: relayButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
+    VersaDeck.debug("VersaDeck: relayButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     if (value === 0) {
         return;
     }
@@ -688,7 +703,7 @@ VersaDeck.relayButton = function (channel, control, value, status, group) {
  * Solo actúa en la pulsación y solo en capa Decks.
  */
 VersaDeck.button0D = function (channel, control, value, status, group) {
-    console.log("VersaDeck: button0D ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
+    VersaDeck.debug("VersaDeck: button0D ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
     if (value === 0) {
         return;
     }
@@ -713,7 +728,7 @@ VersaDeck.button0D = function (channel, control, value, status, group) {
  * Placeholder: usa el código TAP (0x21), verificar en unidad física.
  */
 VersaDeck.shiftButton = function (channel, control, value, status, group) {
-    console.log("VersaDeck: shiftButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
+    VersaDeck.debug("VersaDeck: shiftButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     var side = VersaDeck.sideForChannel(channel);
     if (!side) {
         return;
@@ -744,7 +759,7 @@ VersaDeck.shiftButton = function (channel, control, value, status, group) {
  * (capa General) o activa/quita un hotcue del deck activo (capa Decks).
  */
 VersaDeck.deckBank = function (channel, control, value, status, group) {
-    console.log("VersaDeck: deckBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
+    VersaDeck.debug("VersaDeck: deckBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
     if (value === 0) {
         return;
     }
@@ -797,7 +812,7 @@ VersaDeck.deckBank = function (channel, control, value, status, group) {
  * correspondiente; en capa General detiene el sample del bank.
  */
 VersaDeck.shiftBank = function (channel, control, value, status, group) {
-    console.log("VersaDeck: shiftBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
+    VersaDeck.debug("VersaDeck: shiftBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
     if (value === 0) {
         return;
     }
@@ -1173,7 +1188,8 @@ VersaDeck.connectGlobalOutputs = function () {
 // Inicialización del mapping.
 // ============================================================================
 VersaDeck.init = function (id, debugging) {
-    console.log("VersaDeck: init (id=" + id + ", debugging=" + debugging + ")");
+    VersaDeck._debugging = !!debugging;
+    VersaDeck.debug("VersaDeck: init (id=" + id + ", debugging=" + debugging + ")");
 
     VersaDeck.buildControlIndex();
 
@@ -1195,14 +1211,14 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck.updateRelayLed();
     VersaDeck.updateAllBankLeds();
 
-    console.log("VersaDeck: inicializado.");
+    VersaDeck.debug("VersaDeck: inicializado.");
 };
 
 // ============================================================================
 // Cierre del mapping.
 // ============================================================================
 VersaDeck.shutdown = function () {
-    console.log("VersaDeck: shutdown");
+    VersaDeck.debug("VersaDeck: shutdown");
 
     // Detener todos los parpadeos activos antes de apagar LEDs.
     VersaDeck.stopAllBlinks();
@@ -1253,5 +1269,5 @@ VersaDeck.shutdown = function () {
         VersaDeckConfig.led.off
     );
 
-    console.log("VersaDeck: finalizado.");
+    VersaDeck.debug("VersaDeck: finalizado.");
 };
