@@ -13,6 +13,14 @@
  * de ejecución, por eso esos controles están declarados en el XML con
  * `<Script-Binding/>` y no con un grupo fijo.
  *
+ * Capas de los bancos (botones 08-0B de cada lado):
+ *   - Capa General: los 8 bancos (4 de lado A + 4 de lado B) disparan los 8
+ *     samples globales, sin importar el deck activo.
+ *   - Capa Decks: los bancos de cada lado activan los 8 hotcues de ese deck,
+ *     divididos en 2 páginas de 4 (página 1 = hotcues 1-4, página 2 =
+ *     hotcues 5-8), controladas con el botón 0D.
+ *   - El botón Relay cicla entre las dos capas.
+ *
  * Toda la configuración (códigos MIDI, decks por lado, valores de LED y
  * banderas de comportamiento) vive en el bloque CONFIG, al principio de este
  * archivo. Corregir o actualizar un código MIDI requiere editar un solo lugar.
@@ -32,7 +40,8 @@ var VersaDeckConfig = {
     // 0x9x = nota (botones), 0xBx = control change (faders/perillas).
     status: {
         deck1: { note: 0x90, cc: 0xB0 },
-        deck2: { note: 0x92, cc: 0xB2 }
+        deck2: { note: 0x92, cc: 0xB2 },
+        mixer: { note: 0x91, cc: 0xB1 }
     },
 
     // Cada lado físico del controlador y los dos decks de Mixxx a los que
@@ -42,6 +51,9 @@ var VersaDeckConfig = {
         b: { channel: 3, u1: "[Channel2]", u2: "[Channel4]", controls: "deck2" }
     },
 
+    // Canal MIDI del mezclador central (para Relay y controles centrales).
+    mixerChannel: 2,
+
     // Botón SOURCE de cada lado y sus LEDs de fuente.
     // U1 es el LED propio del botón SOURCE; U2 es el LED auxiliar del manual.
     // La nota del botón SOURCE de entrada se declara en el XML.
@@ -49,6 +61,23 @@ var VersaDeckConfig = {
     source: {
         ledU1: 0x06,
         ledU2: 0x2C
+    },
+
+    // Códigos MIDI de controles de capa y paginación.
+    // Relay está en el canal del mezclador central.
+    // Botón 0D y Shift están en cada lado del controlador.
+    layer: {
+        relay: 0x37,          // Cicla entre capa General y capa Decks (canal mixer)
+        button0D: 0x0D,       // Alterna página de hotcue (1 <-> 2) por lado
+        shift: 0x21           // Placeholder: TAP. Verificar en unidad física.
+    },
+
+    // Códigos MIDI de los 4 bancos por lado (mismos códigos en ambos lados).
+    bank: {
+        bank1: 0x08,
+        bank2: 0x09,
+        bank3: 0x0A,
+        bank4: 0x0B
     },
 
     // Números de control (CC / nota MIDI) por función y perfil de deck.
@@ -104,7 +133,63 @@ var VersaDeckConfig = {
             killHigh:   "filterHighKill",
             killMid:    "filterMidKill",
             killLow:    "filterLowKill"
+        },
+        hotcue: {
+            activate1: "hotcue_1_activate",
+            activate2: "hotcue_2_activate",
+            activate3: "hotcue_3_activate",
+            activate4: "hotcue_4_activate",
+            activate5: "hotcue_5_activate",
+            activate6: "hotcue_6_activate",
+            activate7: "hotcue_7_activate",
+            activate8: "hotcue_8_activate",
+            clear1:    "hotcue_1_clear",
+            clear2:    "hotcue_2_clear",
+            clear3:    "hotcue_3_clear",
+            clear4:    "hotcue_4_clear",
+            clear5:    "hotcue_5_clear",
+            clear6:    "hotcue_6_clear",
+            clear7:    "hotcue_7_clear",
+            clear8:    "hotcue_8_clear",
+            set1:      "hotcue_1_set",
+            set2:      "hotcue_2_set",
+            set3:      "hotcue_3_set",
+            set4:      "hotcue_4_set",
+            set5:      "hotcue_5_set",
+            set6:      "hotcue_6_set",
+            set7:      "hotcue_7_set",
+            set8:      "hotcue_8_set"
+        },
+        sampler: {
+            play:           "play",
+            trackLoaded:    "track_loaded",
+            playIndicator:  "play_indicator"
         }
+    },
+
+    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue activate.
+    // Usado en capa Decks para traducir bank -> hotcue número.
+    hotcueActivateByBank: {
+        1: "activate1",
+        2: "activate2",
+        3: "activate3",
+        4: "activate4"
+    },
+
+    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue clear.
+    hotcueClearByBank: {
+        1: "clear1",
+        2: "clear2",
+        3: "clear3",
+        4: "clear4"
+    },
+
+    // Mapeo de número de bank (1-4) a clave de Mixxx para hotcue set (estado).
+    hotcueSetByBank: {
+        1: "set1",
+        2: "set2",
+        3: "set3",
+        4: "set4"
     },
 
     // Controles con LED que deben seguir al deck activo del lado.
@@ -128,6 +213,22 @@ var VersaDeckConfig = {
         on:  0x7F
     },
 
+    // Valores de LED de banco (bicolor rojo/verde, según el manual del VersaDeck):
+    //   Rojo ON: 0x01-0x1F, Rojo blink: 0x20, Rojo OFF: 0x00
+    //   Verde ON: 0x21-0x3F, Verde blink: 0x40, Verde OFF: 0x00
+    bankLed: {
+        red: {
+            off:   0x00,
+            on:    0x01,
+            blink: 0x20
+        },
+        green: {
+            off:   0x00,
+            on:    0x21,
+            blink: 0x40
+        }
+    },
+
     // Banderas de comportamiento.
     behavior: {
         // Valor mínimo (escala 0-1 de Mixxx) a partir del cual un LED
@@ -141,14 +242,29 @@ var VersaDeckConfig = {
 // ============================================================================
 var VersaDeck = {};
 
+var VERSION = 1.0;
+
 // Deck de Mixxx activo por lado del controlador ("u1" o "u2").
 VersaDeck._source = { a: "u1", b: "u1" };
+
+// Capa activa de los bancos: "general" o "decks" (global, no por lado).
+VersaDeck._layer = "general";
+
+// Página de hotcue por lado del controlador (1 o 2).
+VersaDeck._page = { a: 1, b: 1 };
+
+// Estado de Shift por lado (true = shift activado).
+VersaDeck._shift = { a: false, b: false };
 
 // Índice control MIDI -> clave de Mixxx, construido desde CONFIG en init().
 VersaDeck._index = {};
 
-// Conexiones de salida por lado, para poder reconectarlas al cambiar de deck.
+// Conexiones de salida por lado, para poder reconectarlas al cambiar de deck,
+// capa o página.
 VersaDeck._outputs = { a: [], b: [] };
+
+// Conexiones de salida globales (samples, capa), no vinculadas a un lado.
+VersaDeck._globalOutputs = [];
 
 /**
  * Envía un mensaje MIDI corto al controlador.
@@ -168,6 +284,35 @@ VersaDeck.sendMidi = function (status, control, value) {
  */
 VersaDeck.toMidiValue = function (value) {
     return Math.round(Math.max(0, Math.min(1, value)) * 127);
+};
+
+/**
+ * Registra una conexión de salida para un lado y la guarda para reconectar.
+ * @param {string}   side     Lado del controlador ("a" o "b").
+ * @param {string}   group    Grupo de Mixxx.
+ * @param {string}   key      Clave del control de Mixxx.
+ * @param {function} callback Función invocada con el valor del control.
+ * @return {object} Objeto de conexión devuelto por engine.makeConnection.
+ */
+VersaDeck.addSideConnection = function (side, group, key, callback) {
+    var connection = engine.makeConnection(group, key, callback);
+    VersaDeck._outputs[side].push(connection);
+    callback(engine.getValue(group, key));
+    return connection;
+};
+
+/**
+ * Registra una conexión de salida global (no vinculada a un lado).
+ * @param {string}   group    Grupo de Mixxx.
+ * @param {string}   key      Clave del control de Mixxx.
+ * @param {function} callback Función invocada con el valor del control.
+ * @return {object} Objeto de conexión devuelto por engine.makeConnection.
+ */
+VersaDeck.addGlobalConnection = function (group, key, callback) {
+    var connection = engine.makeConnection(group, key, callback);
+    VersaDeck._globalOutputs.push(connection);
+    callback(engine.getValue(group, key));
+    return connection;
 };
 
 /**
@@ -204,6 +349,10 @@ VersaDeck.buildControlIndex = function () {
         var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
         var index = { parameter: {}, button: {} };
         for (var kind in VersaDeckConfig.mixxxKey) {
+            // Saltar hotcue y sampler que no son de parameter/button directo.
+            if (kind === "hotcue" || kind === "sampler") {
+                continue;
+            }
             for (var fn in VersaDeckConfig.mixxxKey[kind]) {
                 index[kind][profile[fn]] = fn;
             }
@@ -222,6 +371,62 @@ VersaDeck.buildControlIndex = function () {
 VersaDeck.lookupFunction = function (side, kind, control) {
     var byControl = VersaDeck._index[side][kind];
     return byControl[control] || null;
+};
+
+/**
+ * Devuelve el nombre de función de hotcued activate para un número de bank (1-4)
+ * y una página (1 o 2). Página 1 -> hotcues 1-4, Página 2 -> hotcues 5-8.
+ * @param {number} bankNumber Número de bank (1-4).
+ * @param {number} page Página de hotcue (1 o 2).
+ * @return {string} Clave de mixxxKey.hotcue (ej. "activate5").
+ */
+VersaDeck.hotcueKeyForBank = function (bankNumber, page) {
+    var offset = (page === 2) ? 4 : 0;
+    var hotcueNumber = bankNumber + offset;
+    var keyName = "activate" + hotcueNumber;
+    return keyName;
+};
+
+/**
+ * Devuelve el nombre de función de hotcue clear para un número de bank (1-4)
+ * y una página (1 o 2).
+ * @param {number} bankNumber Número de bank (1-4).
+ * @param {number} page Página de hotcue (1 o 2).
+ * @return {string} Clave de mixxxKey.hotcue (ej. "clear5").
+ */
+VersaDeck.hotcueClearKeyForBank = function (bankNumber, page) {
+    var offset = (page === 2) ? 4 : 0;
+    var hotcueNumber = bankNumber + offset;
+    var keyName = "clear" + hotcueNumber;
+    return keyName;
+};
+
+/**
+ * Devuelve el nombre de función de hotcue set (estado) para un número de bank
+ * y una página.
+ * @param {number} bankNumber Número de bank (1-4).
+ * @param {number} page Página de hotcue (1 o 2).
+ * @return {string} Clave de mixxxKey.hotcue (ej. "set5").
+ */
+VersaDeck.hotcueSetKeyForBank = function (bankNumber, page) {
+    var offset = (page === 2) ? 4 : 0;
+    var hotcueNumber = bankNumber + offset;
+    var keyName = "set" + hotcueNumber;
+    return keyName;
+};
+
+/**
+ * Número de sample global (1-8) para un bank en la capa General.
+ * Lado A -> samples 1-4, Lado B -> samples 5-8.
+ * @param {string} side Lado del controlador ("a" o "b").
+ * @param {number} bankNumber Número de bank (1-4).
+ * @return {number} Número de sample (1-8).
+ */
+VersaDeck.sampleNumberForBank = function (side, bankNumber) {
+    if (side === "a") {
+        return bankNumber;
+    }
+    return 4 + bankNumber;
 };
 
 // ============================================================================
@@ -297,6 +502,106 @@ VersaDeck.sourceButton = function (channel, control, value, status, group) {
     VersaDeck.connectOutputs(side);
 };
 
+/**
+ * Botón Relay: cicla entre la capa General y la capa Decks.
+ * Es un control global (canal del mezclador central).
+ */
+VersaDeck.relayButton = function (channel, control, value, status, group) {
+    if (value === 0) {
+        return;
+    }
+    VersaDeck._layer = VersaDeck._layer === "general" ? "decks" : "general";
+    VersaDeck.updateRelayLed();
+    // Reconectar outputs de ambos lados porque la capa cambia.
+    for (var side in VersaDeckConfig.side) {
+        VersaDeck.connectOutputs(side);
+    }
+    VersaDeck.updateAllBankLeds();
+};
+
+/**
+ * Botón 0D: alterna la página de hotcue (1 <-> 2) del lado correspondiente.
+ * Solo actúa en la pulsación.
+ */
+VersaDeck.button0D = function (channel, control, value, status, group) {
+    if (value === 0) {
+        return;
+    }
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+    VersaDeck._page[side] = VersaDeck._page[side] === 1 ? 2 : 1;
+    VersaDeck.updateButton0DLed(side);
+    VersaDeck.connectOutputs(side);
+    VersaDeck.updateAllBankLeds();
+};
+
+/**
+ * Botón Shift: activa/desactiva el modo shift del lado correspondiente.
+ * En modo shift, presionar un bank quita el hotcue en lugar de activarlo.
+ * Placeholder: usa el código TAP (0x21), verificar en unidad física.
+ */
+VersaDeck.shiftButton = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+    var isPress = value >= 0x40;
+    VersaDeck._shift[side] = isPress;
+};
+
+/**
+ * Botón Bank (08-0B): según la capa activa, dispara un sample global
+ * (capa General) o activa/quita un hotcue del deck activo (capa Decks).
+ */
+VersaDeck.deckBank = function (channel, control, value, status, group) {
+    if (value === 0) {
+        return;
+    }
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    // Identificar qué bank es (1-4) por su código MIDI.
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    var bankNumber = null;
+    for (var bankName in VersaDeckConfig.bank) {
+        if (VersaDeckConfig.bank[bankName] === control) {
+            var n = parseInt(bankName.replace("bank", ""), 10);
+            if (!isNaN(n)) {
+                bankNumber = n;
+            }
+        }
+    }
+    if (bankNumber === null) {
+        return;
+    }
+
+    if (VersaDeck._layer === "general") {
+        // Capa General: disparar sample global 1-8.
+        var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
+        var samplerGroup = "[Sampler" + sampleNum + "]";
+        engine.setValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.play, 1);
+        return;
+    }
+
+    // Capa Decks: activar o quitar hotcue del deck activo.
+    var page = VersaDeck._page[side];
+    var targetGroup = VersaDeck.activeGroup(side);
+
+    if (VersaDeck._shift[side]) {
+        // Shift + bank: quitar hotcue.
+        var clearKey = VersaDeck.hotcueClearKeyForBank(bankNumber, page);
+        engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[clearKey], 1);
+    } else {
+        // Bank normal: activar hotcue.
+        var activateKey = VersaDeck.hotcueKeyForBank(bankNumber, page);
+        engine.setParameter(targetGroup, VersaDeckConfig.mixxxKey.hotcue[activateKey], 1);
+    }
+};
+
 // ============================================================================
 // Salidas MIDI (feedback de Mixxx al controlador).
 // ============================================================================
@@ -322,6 +627,86 @@ VersaDeck.updateSourceLeds = function (side) {
 };
 
 /**
+ * Enciende/apaga el LED del botón Relay según la capa activa.
+ */
+VersaDeck.updateRelayLed = function () {
+    var status = VersaDeckConfig.status.mixer.note;
+    var isDecks = VersaDeck._layer === "decks";
+    // LED del Relay encendido cuando está en capa Decks.
+    VersaDeck.sendMidi(
+        status,
+        VersaDeckConfig.layer.relay,
+        isDecks ? VersaDeckConfig.led.on : VersaDeckConfig.led.off
+    );
+};
+
+/**
+ * Enciende siempre el LED del botón 0D de un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.updateButton0DLed = function (side) {
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName].note;
+    // LED de 0D siempre encendido.
+    VersaDeck.sendMidi(
+        status,
+        VersaDeckConfig.layer.button0D,
+        VersaDeckConfig.led.on
+    );
+};
+
+/**
+ * Actualiza los LEDs de los 4 bancos de un lado según capa, página y estado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.updateSideBankLeds = function (side) {
+    var profileName = VersaDeckConfig.side[side].controls;
+    var status = VersaDeckConfig.status[profileName].note;
+    var layer = VersaDeck._layer;
+    var page = VersaDeck._page[side];
+
+    for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
+        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+        var ledValue = VersaDeckConfig.led.off;
+
+        if (layer === "general") {
+            // Capa General: LED verde según si el sample tiene audio cargado.
+            var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
+            var samplerGroup = "[Sampler" + sampleNum + "]";
+            var loaded = engine.getValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.trackLoaded);
+            if (loaded > 0.5) {
+                // Si el sample se está reproduciendo, blink; si no, verde fijo.
+                var playing = engine.getValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.playIndicator);
+                ledValue = playing > 0.5
+                    ? VersaDeckConfig.bankLed.green.blink
+                    : VersaDeckConfig.bankLed.green.on;
+            }
+        } else {
+            // Capa Decks: LED según si hay hotcue configurado en ese número.
+            var setKey = VersaDeck.hotcueSetKeyForBank(bankNumber, page);
+            var targetGroup = VersaDeck.activeGroup(side);
+            var isSet = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[setKey]);
+            if (isSet > 0.5) {
+                ledValue = page === 1
+                    ? VersaDeckConfig.bankLed.green.on
+                    : VersaDeckConfig.bankLed.red.on;
+            }
+        }
+
+        VersaDeck.sendMidi(status, midino, ledValue);
+    }
+};
+
+/**
+ * Actualiza los LEDs de banco de ambos lados.
+ */
+VersaDeck.updateAllBankLeds = function () {
+    for (var side in VersaDeckConfig.side) {
+        VersaDeck.updateSideBankLeds(side);
+    }
+};
+
+/**
  * Registra una conexión de salida para un lado y la guarda para reconectar.
  * @param {string}   side     Lado del controlador ("a" o "b").
  * @param {string}   group    Grupo de Mixxx.
@@ -332,8 +717,6 @@ VersaDeck.updateSourceLeds = function (side) {
 VersaDeck.addSideConnection = function (side, group, key, callback) {
     var connection = engine.makeConnection(group, key, callback);
     VersaDeck._outputs[side].push(connection);
-    // makeConnection no emite el valor actual al conectar: se envía una vez
-    // para que VU y LEDs no conserven el estado del deck anterior.
     callback(engine.getValue(group, key));
     return connection;
 };
@@ -374,7 +757,20 @@ VersaDeck.disconnectOutputs = function (side) {
 };
 
 /**
- * Reconecta medidor VU y LEDs de un lado al deck de Mixxx activo.
+ * Desconecta todas las salidas globales.
+ */
+VersaDeck.disconnectGlobalOutputs = function () {
+    while (VersaDeck._globalOutputs.length > 0) {
+        var connection = VersaDeck._globalOutputs.pop();
+        if (connection && typeof connection.disconnect === "function") {
+            connection.disconnect();
+        }
+    }
+};
+
+/**
+ * Reconecta medidor VU, LEDs de cue/play/kills y LEDs de banco de un lado
+ * al deck de Mixxx activo, según la capa y página actuales.
  * @param {string} side Lado del controlador ("a" o "b").
  */
 VersaDeck.connectOutputs = function (side) {
@@ -383,6 +779,8 @@ VersaDeck.connectOutputs = function (side) {
     var profileName = VersaDeckConfig.side[side].controls;
     var status = VersaDeckConfig.status[profileName];
     var group = VersaDeck.activeGroup(side);
+    var layer = VersaDeck._layer;
+    var page = VersaDeck._page[side];
 
     // Medidor VU del deck activo.
     VersaDeck.addSideConnection(side, group, "vu_meter", function (value) {
@@ -397,6 +795,107 @@ VersaDeck.connectOutputs = function (side) {
     for (var i = 0; i < VersaDeckConfig.ledFollowers.length; i++) {
         VersaDeck.addSideLed(side, group, status.note, profileName, VersaDeckConfig.ledFollowers[i]);
     }
+
+    if (layer === "decks") {
+        // En capa Decks: conectar hotcue_set de cada bank para reflejar en LEDs.
+        for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
+            var setKey = VersaDeck.hotcueSetKeyForBank(bankNumber, page);
+            var mixxxKey = VersaDeckConfig.mixxxKey.hotcue[setKey];
+            VersaDeck.addSideConnection(side, group, mixxxKey, (function (bn, pg) {
+                return function (value) {
+                    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+                    var midino = profile["bank" + bn];
+                    var ledValue = VersaDeckConfig.led.off;
+                    if (value > 0.5) {
+                        ledValue = pg === 1
+                            ? VersaDeckConfig.bankLed.green.on
+                            : VersaDeckConfig.bankLed.red.on;
+                    }
+                    VersaDeck.sendMidi(status.note, midino, ledValue);
+                };
+            })(bankNumber, page));
+        }
+    }
+    // En capa General, los LEDs de banco dependen de los samplers (globales),
+    // no de un lado en particular. Se manejan en connectGlobalOutputs().
+};
+
+/**
+ * Conecta outputs globales: LEDs de banco para samples (capa General)
+ * y estado de capa (Relay LED).
+ */
+VersaDeck.connectGlobalOutputs = function () {
+    VersaDeck.disconnectGlobalOutputs();
+
+    if (VersaDeck._layer === "general") {
+        // Para cada sample 1-8, conectar track_loaded y play_indicator.
+        for (var sampleNum = 1; sampleNum <= 8; sampleNum++) {
+            var samplerGroup = "[Sampler" + sampleNum + "]";
+
+            // track_loaded: encender/apagar LED verde del bank correspondiente.
+            VersaDeck.addGlobalConnection(
+                samplerGroup,
+                VersaDeckConfig.mixxxKey.sampler.trackLoaded,
+                (function (sn) {
+                    return function (value) {
+                        // Determinar qué lado y bank corresponde a este sample.
+                        var side = sn <= 4 ? "a" : "b";
+                        var bankNumber = sn <= 4 ? sn : sn - 4;
+                        var profileName = VersaDeckConfig.side[side].controls;
+                        var status = VersaDeckConfig.status[profileName].note;
+                        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+                        var ledValue = value > 0.5
+                            ? VersaDeckConfig.bankLed.green.on
+                            : VersaDeckConfig.led.off;
+                        // Si estamos reproduciendo, usar blink en lugar de fijo.
+                        if (ledValue !== VersaDeckConfig.led.off) {
+                            var playing = engine.getValue(
+                                samplerGroup,
+                                VersaDeckConfig.mixxxKey.sampler.playIndicator
+                            );
+                            if (playing > 0.5) {
+                                ledValue = VersaDeckConfig.bankLed.green.blink;
+                            }
+                        }
+                        VersaDeck.sendMidi(status, midino, ledValue);
+                    };
+                })(sampleNum)
+            );
+
+            // play_indicator: actualizar blink del LED del bank correspondiente.
+            VersaDeck.addGlobalConnection(
+                samplerGroup,
+                VersaDeckConfig.mixxxKey.sampler.playIndicator,
+                (function (sn) {
+                    return function (value) {
+                        var side = sn <= 4 ? "a" : "b";
+                        var bankNumber = sn <= 4 ? sn : sn - 4;
+                        var profileName = VersaDeckConfig.side[side].controls;
+                        var status = VersaDeckConfig.status[profileName].note;
+                        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+                        var loaded = engine.getValue(
+                            samplerGroup,
+                            VersaDeckConfig.mixxxKey.sampler.trackLoaded
+                        );
+                        if (loaded > 0.5 && value > 0.5) {
+                            VersaDeck.sendMidi(
+                                status,
+                                midino,
+                                VersaDeckConfig.bankLed.green.blink
+                            );
+                        } else if (loaded > 0.5) {
+                            VersaDeck.sendMidi(
+                                status,
+                                midino,
+                                VersaDeckConfig.bankLed.green.on
+                            );
+                        }
+                    };
+                })(sampleNum)
+            );
+        }
+    }
+
 };
 
 // ============================================================================
@@ -407,13 +906,21 @@ VersaDeck.init = function (id, debugging) {
 
     VersaDeck.buildControlIndex();
 
-    // Estado inicial: cada lado arranca en U1.
+    // Estado inicial: cada lado arranca en U1, capa General, página 1.
     VersaDeck._source = { a: "u1", b: "u1" };
+    VersaDeck._layer = "general";
+    VersaDeck._page = { a: 1, b: 1 };
+    VersaDeck._shift = { a: false, b: false };
 
     for (var side in VersaDeckConfig.side) {
         VersaDeck.connectOutputs(side);
         VersaDeck.updateSourceLeds(side);
+        VersaDeck.updateButton0DLed(side);
     }
+
+    VersaDeck.connectGlobalOutputs();
+    VersaDeck.updateRelayLed();
+    VersaDeck.updateAllBankLeds();
 
     console.log("VersaDeck: inicializado.");
 };
@@ -438,7 +945,30 @@ VersaDeck.shutdown = function () {
         );
         VersaDeck.sendMidi(status.note, VersaDeckConfig.source.ledU1, VersaDeckConfig.led.off);
         VersaDeck.sendMidi(status.note, VersaDeckConfig.source.ledU2, VersaDeckConfig.led.off);
+        // Apagar LEDs de banco del lado.
+        for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
+            VersaDeck.sendMidi(
+                status.note,
+                VersaDeckConfig.control[profileName]["bank" + bankNumber],
+                VersaDeckConfig.led.off
+            );
+        }
+        // Apagar LED de 0D.
+        VersaDeck.sendMidi(
+            status.note,
+            VersaDeckConfig.layer.button0D,
+            VersaDeckConfig.led.off
+        );
     }
+
+    VersaDeck.disconnectGlobalOutputs();
+
+    // Apagar LED de Relay.
+    VersaDeck.sendMidi(
+        VersaDeckConfig.status.mixer.note,
+        VersaDeckConfig.layer.relay,
+        VersaDeckConfig.led.off
+    );
 
     console.log("VersaDeck: finalizado.");
 };

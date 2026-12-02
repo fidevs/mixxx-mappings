@@ -146,6 +146,72 @@
                 </options>
             </control>
 
+            <!-- Channel 1: Bank 1 (hotcue/sample 1) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x90</status>
+                <midino>0x08</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 1: Bank 2 (hotcue/sample 2) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x90</status>
+                <midino>0x09</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 1: Bank 3 (hotcue/sample 3) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x90</status>
+                <midino>0x0A</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 1: Bank 4 (hotcue/sample 4) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x90</status>
+                <midino>0x0B</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 1: Button 0D (hotcue page toggle) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.button0D</key>
+                <status>0x90</status>
+                <midino>0x0D</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 1: Shift button (placeholder: TAP, verificar en unidad física) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.shiftButton</key>
+                <status>0x90</status>
+                <midino>0x21</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
             <!-- =========================================================
                  PLAYER B / DECK 2
                  MIDI channel 3
@@ -284,10 +350,87 @@
                 </options>
             </control>
 
+            <!-- Channel 2: Bank 1 (hotcue/sample 5) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x92</status>
+                <midino>0x08</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Bank 2 (hotcue/sample 6) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x92</status>
+                <midino>0x09</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Bank 3 (hotcue/sample 7) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x92</status>
+                <midino>0x0A</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Bank 4 (hotcue/sample 8) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.deckBank</key>
+                <status>0x92</status>
+                <midino>0x0B</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Button 0D (hotcue page toggle) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.button0D</key>
+                <status>0x92</status>
+                <midino>0x0D</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Shift button (placeholder: TAP, verificar en unidad física) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.shiftButton</key>
+                <status>0x92</status>
+                <midino>0x21</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
             <!-- =========================================================
                  CENTRAL MIXER
                  MIDI channel 2
                  ========================================================= -->
+
+            <!-- Relay: capa General/Decks (ciclar al presionar) -->
+            <control>
+                <group>[Master]</group>
+                <key>VersaDeck.relayButton</key>
+                <status>0xB1</status>
+                <midino>0x37</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
 
             <!-- Master Volume: manual table CC 0x31 -->
             <control>
@@ -331,9 +474,9 @@
         </controls>
 
         <!--
-            Los LEDs de cue, play, kills, los medidores VU y los LEDs de
-            fuente (U1/U2) se manejan desde el script, porque dependen del
-            deck activo de cada lado.
+            Los LEDs de cue, play, kills, banco, fuente (U1/U2), relay y 0D
+            se manejan desde el script, porque dependen del deck activo,
+            la capa (General/Decks) y la página de hotcue de cada lado.
         -->
         <scriptfiles>
             <file
