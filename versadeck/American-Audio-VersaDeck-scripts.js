@@ -214,8 +214,11 @@ var VersaDeckConfig = {
     },
 
     // Valores de LED de banco (bicolor rojo/verde, según el manual del VersaDeck):
-    //   Rojo ON: 0x01-0x1F, Rojo blink: 0x20, Rojo OFF: 0x00
-    //   Verde ON: 0x21-0x3F, Verde blink: 0x40, Verde OFF: 0x00
+    //   RED ON:   1~31   (0x01-0x1F)
+    //   RED BLINK: 32     (0x20)
+    //   GREEN ON:  33~53  (0x21-0x35)
+    //   GREEN BLINK: 64   (0x40)
+    //   OFF:       0x00
     bankLed: {
         red: {
             off:   0x00,
@@ -632,11 +635,11 @@ VersaDeck.updateSourceLeds = function (side) {
 VersaDeck.updateRelayLed = function () {
     var status = VersaDeckConfig.status.mixer.note;
     var isDecks = VersaDeck._layer === "decks";
-    // LED del Relay encendido cuando está en capa Decks.
+    // LED del Relay: encendido fijo en capa General, blink en capa Decks.
     VersaDeck.sendMidi(
         status,
         VersaDeckConfig.layer.relay,
-        isDecks ? VersaDeckConfig.led.on : VersaDeckConfig.led.off
+        isDecks ? VersaDeckConfig.bankLed.green.blink : VersaDeckConfig.led.on
     );
 };
 
@@ -647,11 +650,12 @@ VersaDeck.updateRelayLed = function () {
 VersaDeck.updateButton0DLed = function (side) {
     var profileName = VersaDeckConfig.side[side].controls;
     var status = VersaDeckConfig.status[profileName].note;
-    // LED de 0D siempre encendido.
+    var page = VersaDeck._page[side];
+    // LED de 0D: encendido fijo en página 1, blink en página 2.
     VersaDeck.sendMidi(
         status,
         VersaDeckConfig.layer.button0D,
-        VersaDeckConfig.led.on
+        page === 2 ? VersaDeckConfig.bankLed.green.blink : VersaDeckConfig.led.on
     );
 };
 
