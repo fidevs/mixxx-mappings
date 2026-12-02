@@ -163,7 +163,8 @@ var VersaDeckConfig = {
         sampler: {
             play:           "play",
             trackLoaded:    "track_loaded",
-            playIndicator:  "play_indicator"
+            playIndicator:  "play_indicator",
+            startPlay:      "start_play"
         }
     },
 
@@ -560,6 +561,7 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
  * Solo actúa en la pulsación (valor 0 es la liberación).
  */
 VersaDeck.sourceButton = function (channel, control, value, status, group) {
+    console.log("VersaDeck: sourceButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     if (value === 0) {
         return;
     }
@@ -577,6 +579,7 @@ VersaDeck.sourceButton = function (channel, control, value, status, group) {
  * Es un control global (canal del mezclador central).
  */
 VersaDeck.relayButton = function (channel, control, value, status, group) {
+    console.log("VersaDeck: relayButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     if (value === 0) {
         return;
     }
@@ -586,6 +589,8 @@ VersaDeck.relayButton = function (channel, control, value, status, group) {
     for (var side in VersaDeckConfig.side) {
         VersaDeck.connectOutputs(side);
     }
+    // Reconectar outputs globales (samples ↔ hotcues) según la capa.
+    VersaDeck.connectGlobalOutputs();
     VersaDeck.updateAllBankLeds();
 };
 
@@ -594,6 +599,7 @@ VersaDeck.relayButton = function (channel, control, value, status, group) {
  * Solo actúa en la pulsación.
  */
 VersaDeck.button0D = function (channel, control, value, status, group) {
+    console.log("VersaDeck: button0D ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     if (value === 0) {
         return;
     }
@@ -613,6 +619,7 @@ VersaDeck.button0D = function (channel, control, value, status, group) {
  * Placeholder: usa el código TAP (0x21), verificar en unidad física.
  */
 VersaDeck.shiftButton = function (channel, control, value, status, group) {
+    console.log("VersaDeck: shiftButton ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status);
     var side = VersaDeck.sideForChannel(channel);
     if (!side) {
         return;
@@ -626,6 +633,7 @@ VersaDeck.shiftButton = function (channel, control, value, status, group) {
  * (capa General) o activa/quita un hotcue del deck activo (capa Decks).
  */
 VersaDeck.deckBank = function (channel, control, value, status, group) {
+    console.log("VersaDeck: deckBank ch=" + channel + " ctrl=" + control + " val=" + value + " status=" + status + " layer=" + VersaDeck._layer);
     if (value === 0) {
         return;
     }
@@ -650,10 +658,10 @@ VersaDeck.deckBank = function (channel, control, value, status, group) {
     }
 
     if (VersaDeck._layer === "general") {
-        // Capa General: disparar sample global 1-8.
+        // Capa General: disparar sample global 1-8 desde el inicio.
         var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
         var samplerGroup = "[Sampler" + sampleNum + "]";
-        engine.setValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.play, 1);
+        engine.setValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.startPlay, 1);
         return;
     }
 
@@ -668,7 +676,7 @@ VersaDeck.deckBank = function (channel, control, value, status, group) {
     } else {
         // Bank normal: activar hotcue.
         var activateKey = VersaDeck.hotcueKeyForBank(bankNumber, page);
-        engine.setParameter(targetGroup, VersaDeckConfig.mixxxKey.hotcue[activateKey], 1);
+        engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[activateKey], 1);
     }
 };
 
@@ -753,7 +761,7 @@ VersaDeck.updateSideBankLeds = function (side) {
     var page = VersaDeck._page[side];
 
     for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
-        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+        var midino = VersaDeckConfig.bank["bank" + bankNumber];
         var ledValue = VersaDeckConfig.led.off;
 
         if (layer === "general") {
@@ -890,8 +898,7 @@ VersaDeck.connectOutputs = function (side) {
             var mixxxKey = VersaDeckConfig.mixxxKey.hotcue[setKey];
             VersaDeck.addSideConnection(side, group, mixxxKey, (function (bn, pg) {
                 return function (value) {
-                    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
-                    var midino = profile["bank" + bn];
+                    var midino = VersaDeckConfig.bank["bank" + bn];
                     var ledValue = VersaDeckConfig.led.off;
                     if (value > 0.5) {
                         ledValue = pg === 1
@@ -930,14 +937,14 @@ VersaDeck.connectGlobalOutputs = function () {
                         var bankNumber = sn <= 4 ? sn : sn - 4;
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
-                        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+                        var midino = VersaDeckConfig.bank["bank" + bankNumber];
                         var ledValue = value > 0.5
                             ? VersaDeckConfig.bankLed.green.on
                             : VersaDeckConfig.led.off;
                         // Si estamos reproduciendo, usar blink en lugar de fijo.
                         if (ledValue !== VersaDeckConfig.led.off) {
                             var playing = engine.getValue(
-                                samplerGroup,
+                                "[Sampler" + sn + "]",
                                 VersaDeckConfig.mixxxKey.sampler.playIndicator
                             );
                             if (playing > 0.5) {
@@ -959,9 +966,9 @@ VersaDeck.connectGlobalOutputs = function () {
                         var bankNumber = sn <= 4 ? sn : sn - 4;
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
-                        var midino = VersaDeckConfig.control[profileName]["bank" + bankNumber];
+                        var midino = VersaDeckConfig.bank["bank" + bankNumber];
                         var loaded = engine.getValue(
-                            samplerGroup,
+                            "[Sampler" + sn + "]",
                             VersaDeckConfig.mixxxKey.sampler.trackLoaded
                         );
                         if (loaded > 0.5 && value > 0.5) {
@@ -1039,7 +1046,7 @@ VersaDeck.shutdown = function () {
         for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
             VersaDeck.sendMidi(
                 status.note,
-                VersaDeckConfig.control[profileName]["bank" + bankNumber],
+                VersaDeckConfig.bank["bank" + bankNumber],
                 VersaDeckConfig.led.off
             );
         }

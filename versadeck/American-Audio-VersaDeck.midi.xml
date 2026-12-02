@@ -425,7 +425,7 @@
             <control>
                 <group>[Master]</group>
                 <key>VersaDeck.relayButton</key>
-                <status>0xB1</status>
+                <status>0x91</status>
                 <midino>0x37</midino>
                 <options>
                     <Script-Binding/>
