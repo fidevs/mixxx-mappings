@@ -960,6 +960,48 @@ VersaDeck.updateButton0DLed = function (side) {
 };
 
 /**
+ * Valor de LED de un bank en la capa Decks.
+ * Shift activo -> rojo fijo; hotcue definido -> fijo; vacío -> blink.
+ * @param {string} side  Lado del controlador ("a" o "b").
+ * @param {number} page  Página de hotcue (1 o 2).
+ * @param {number} isSet Valor de hotcue_X_status (0 = vacío).
+ * @return {number} Valor MIDI del LED.
+ */
+VersaDeck.decksBankLedValue = function (side, page, isSet) {
+    if (VersaDeck._shift[side]) {
+        return VersaDeckConfig.bankLed.red.on;
+    }
+    if (isSet > 0.5) {
+        return page === 1
+            ? VersaDeckConfig.bankLed.green.on
+            : VersaDeckConfig.bankLed.red.on;
+    }
+    return page === 1
+        ? VersaDeckConfig.bankLed.green.blink
+        : VersaDeckConfig.bankLed.red.blink;
+};
+
+/**
+ * Valor de LED de un bank en la capa General (samples).
+ * Shift activo -> rojo fijo; sin sample -> apagado; sonando -> blink; si no -> fijo.
+ * @param {string} side    Lado del controlador ("a" o "b").
+ * @param {number} loaded  Valor de track_loaded (0 = vacío).
+ * @param {number} playing Valor de play_indicator (0 = detenido).
+ * @return {number} Valor MIDI del LED.
+ */
+VersaDeck.generalBankLedValue = function (side, loaded, playing) {
+    if (VersaDeck._shift[side]) {
+        return VersaDeckConfig.bankLed.red.on;
+    }
+    if (loaded > 0.5) {
+        return playing > 0.5
+            ? VersaDeckConfig.bankLed.green.blink
+            : VersaDeckConfig.bankLed.green.on;
+    }
+    return VersaDeckConfig.led.off;
+};
+
+/**
  * Actualiza los LEDs de los 4 bancos de un lado según capa, página y estado.
  * @param {string} side Lado del controlador ("a" o "b").
  */
@@ -968,42 +1010,26 @@ VersaDeck.updateSideBankLeds = function (side) {
     var status = VersaDeckConfig.status[profileName].note;
     var layer = VersaDeck._layer;
     var page = VersaDeck._page[side];
-    var shift = VersaDeck._shift[side];
 
     for (var bankNumber = 1; bankNumber <= 4; bankNumber++) {
         var midino = VersaDeckConfig.bank["bank" + bankNumber];
-        var ledValue = VersaDeckConfig.led.off;
+        var ledValue;
 
-        if (shift) {
-            // Shift activo: todos los banks en rojo fijo, sin importar la capa.
-            ledValue = VersaDeckConfig.bankLed.red.on;
-        } else if (layer === "general") {
-            // Capa General: LED verde según si el sample tiene audio cargado.
+        if (layer === "general") {
+            // Capa General: LED según si el sample tiene audio o se reproduce.
             var sampleNum = VersaDeck.sampleNumberForBank(side, bankNumber);
             var samplerGroup = "[Sampler" + sampleNum + "]";
             var loaded = engine.getValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.trackLoaded);
-            if (loaded > 0.5) {
-                // Si el sample se está reproduciendo, blink; si no, verde fijo.
-                var playing = engine.getValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.playIndicator);
-                ledValue = playing > 0.5
-                    ? VersaDeckConfig.bankLed.green.blink
-                    : VersaDeckConfig.bankLed.green.on;
-            }
+            var playing = loaded > 0.5
+                ? engine.getValue(samplerGroup, VersaDeckConfig.mixxxKey.sampler.playIndicator)
+                : 0;
+            ledValue = VersaDeck.generalBankLedValue(side, loaded, playing);
         } else {
-            // Capa Decks: fijo si hay hotcue (0 = vacío, 1/2 = configurado),
-            // blink verde/rojo si el hotcue de esa página está vacío.
+            // Capa Decks: LED según el estado del hotcue de la página actual.
             var statusKey = VersaDeck.hotcueStatusKeyForBank(bankNumber, page);
             var targetGroup = VersaDeck.activeGroup(side);
             var isSet = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.hotcue[statusKey]);
-            if (isSet > 0.5) {
-                ledValue = page === 1
-                    ? VersaDeckConfig.bankLed.green.on
-                    : VersaDeckConfig.bankLed.red.on;
-            } else {
-                ledValue = page === 1
-                    ? VersaDeckConfig.bankLed.green.blink
-                    : VersaDeckConfig.bankLed.red.blink;
-            }
+            ledValue = VersaDeck.decksBankLedValue(side, page, isSet);
         }
 
         VersaDeck.sendMidi(status, midino, ledValue);
@@ -1102,21 +1128,11 @@ VersaDeck.connectOutputs = function (side) {
             VersaDeck.addSideConnection(side, group, mixxxKey, (function (bn, pg) {
                 return function (value) {
                     var midino = VersaDeckConfig.bank["bank" + bn];
-                    var ledValue;
-                    if (VersaDeck._shift[side]) {
-                        // Shift activo: rojo fijo.
-                        ledValue = VersaDeckConfig.bankLed.red.on;
-                    } else if (value > 0.5) {
-                        ledValue = pg === 1
-                            ? VersaDeckConfig.bankLed.green.on
-                            : VersaDeckConfig.bankLed.red.on;
-                    } else {
-                        // Hotcue vacío: blink verde/rojo según la página.
-                        ledValue = pg === 1
-                            ? VersaDeckConfig.bankLed.green.blink
-                            : VersaDeckConfig.bankLed.red.blink;
-                    }
-                    VersaDeck.sendMidi(status.note, midino, ledValue);
+                    VersaDeck.sendMidi(
+                        status.note,
+                        midino,
+                        VersaDeck.decksBankLedValue(side, pg, value)
+                    );
                 };
             })(bankNumber, page));
         }
@@ -1149,25 +1165,14 @@ VersaDeck.connectGlobalOutputs = function () {
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
                         var midino = VersaDeckConfig.bank["bank" + bankNumber];
-                        if (VersaDeck._shift[side]) {
-                            // Shift activo: mantener el bank en rojo fijo.
-                            VersaDeck.sendMidi(status, midino, VersaDeckConfig.bankLed.red.on);
-                            return;
-                        }
-                        var ledValue = value > 0.5
-                            ? VersaDeckConfig.bankLed.green.on
-                            : VersaDeckConfig.led.off;
-                        // Si estamos reproduciendo, usar blink en lugar de fijo.
-                        if (ledValue !== VersaDeckConfig.led.off) {
-                            var playing = engine.getValue(
-                                "[Sampler" + sn + "]",
-                                VersaDeckConfig.mixxxKey.sampler.playIndicator
-                            );
-                            if (playing > 0.5) {
-                                ledValue = VersaDeckConfig.bankLed.green.blink;
-                            }
-                        }
-                        VersaDeck.sendMidi(status, midino, ledValue);
+                        var playing = (!VersaDeck._shift[side] && value > 0.5)
+                            ? engine.getValue("[Sampler" + sn + "]", VersaDeckConfig.mixxxKey.sampler.playIndicator)
+                            : 0;
+                        VersaDeck.sendMidi(
+                            status,
+                            midino,
+                            VersaDeck.generalBankLedValue(side, value, playing)
+                        );
                     };
                 })(sampleNum)
             );
@@ -1183,28 +1188,19 @@ VersaDeck.connectGlobalOutputs = function () {
                         var profileName = VersaDeckConfig.side[side].controls;
                         var status = VersaDeckConfig.status[profileName].note;
                         var midino = VersaDeckConfig.bank["bank" + bankNumber];
-                        if (VersaDeck._shift[side]) {
-                            // Shift activo: mantener el bank en rojo fijo.
-                            VersaDeck.sendMidi(status, midino, VersaDeckConfig.bankLed.red.on);
-                            return;
-                        }
                         var loaded = engine.getValue(
                             "[Sampler" + sn + "]",
                             VersaDeckConfig.mixxxKey.sampler.trackLoaded
                         );
-                        if (loaded > 0.5 && value > 0.5) {
-                            VersaDeck.sendMidi(
-                                status,
-                                midino,
-                                VersaDeckConfig.bankLed.green.blink
-                            );
-                        } else if (loaded > 0.5) {
-                            VersaDeck.sendMidi(
-                                status,
-                                midino,
-                                VersaDeckConfig.bankLed.green.on
-                            );
+                        // Sin sample cargado no se envía nada, salvo con Shift activo.
+                        if (loaded <= 0.5 && !VersaDeck._shift[side]) {
+                            return;
                         }
+                        VersaDeck.sendMidi(
+                            status,
+                            midino,
+                            VersaDeck.generalBankLedValue(side, loaded, value)
+                        );
                     };
                 })(sampleNum)
             );
