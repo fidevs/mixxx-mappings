@@ -98,7 +98,10 @@ var VersaDeckConfig = {
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
             reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
-            folder:       0x17,   // FOLDER encoder: ajusta beatloop_size en HOLD
+            folder:       0x17,   // FOLDER encoder: navega sidebar; en HOLD ajusta beatloop_size
+            folderSearchPress: 0x05, // Folder Search: pulsación (expande/colapsa sidebar)
+            trackSearch:  0x16,   // Track Search: giro (navega la tabla de pistas)
+            trackSearchPress: 0x01, // Track Search: pulsación (carga pista en deck activo)
             jog:          0x18    // Jog wheel: navegación por la pista (CC relativo)
         },
         deck2: {
@@ -116,7 +119,10 @@ var VersaDeckConfig = {
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
             reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
-            folder:       0x27,   // FOLDER encoder: ajusta beatloop_size en HOLD
+            folder:       0x27,   // FOLDER encoder: navega sidebar; en HOLD ajusta beatloop_size
+            folderSearchPress: 0x05, // Folder Search: pulsación (expande/colapsa sidebar)
+            trackSearch:  0x26,   // Track Search: giro (navega la tabla de pistas)
+            trackSearchPress: 0x01, // Track Search: pulsación (carga pista en deck activo)
             jog:          0x28    // Jog wheel: navegación por la pista (CC relativo)
         },
 
@@ -197,6 +203,14 @@ var VersaDeckConfig = {
         jog: {
             position: "playposition",
             duration: "duration"
+        },
+        // Biblioteca: la navegación es global ([Playlist]); la carga apunta
+        // al deck activo del lado, resuelto por SOURCE.
+        library: {
+            selectSidebar:     "SelectPlaylist",
+            selectTrack:       "SelectTrackKnob",
+            toggleSidebarItem: "ToggleSelectedSidebarItem",
+            loadSelectedTrack: "LoadSelectedTrack"
         }
     },
 
@@ -825,14 +839,19 @@ VersaDeck.deckLoop = function (channel, control, value, status, group) {
 };
 
 /**
- * Knob FOLDER. Solo actúa mientras RELOOP está en HOLD: cada paso del
- * encoder relativo ajusta beatloop_size del deck activo. Fuera de HOLD no
- * hace nada (la navegación de biblioteca es otra historia).
+ * Knob Folder Search. Sin RELOOP en HOLD navega la barra lateral de la
+ * biblioteca (global, no por deck). Con RELOOP en HOLD, cada paso del
+ * encoder relativo ajusta beatloop_size del deck activo.
  * Handler declarado con Script-Binding en el XML.
  */
 VersaDeck.folderKnob = function (channel, control, value, status, group) {
     var side = VersaDeck.sideForChannel(channel);
-    if (!side || !VersaDeck._reloopHold[side]) {
+    if (!side) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    if (control !== profile.folder) {
         return;
     }
 
@@ -841,8 +860,13 @@ VersaDeck.folderKnob = function (channel, control, value, status, group) {
         return;
     }
 
-    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
-    if (control !== profile.folder) {
+    if (!VersaDeck._reloopHold[side]) {
+        // Sin HOLD: mueve la selección en la barra lateral de la biblioteca.
+        engine.setValue(
+            "[Playlist]",
+            VersaDeckConfig.mixxxKey.library.selectSidebar,
+            value > 0x40 ? 1 : -1
+        );
         return;
     }
 
@@ -865,6 +889,64 @@ VersaDeck.folderKnob = function (channel, control, value, status, group) {
     }
 
     engine.setValue(targetGroup, key, next);
+};
+
+/**
+ * Knob Track Search. Navega la pista destacada de la tabla de la biblioteca.
+ * La navegación es global ([Playlist]); el canal solo identifica el lado.
+ * Handler declarado con Script-Binding en el XML.
+ */
+VersaDeck.trackSearchKnob = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    if (control !== profile.trackSearch || value === 0x40) {
+        return;
+    }
+
+    engine.setValue(
+        "[Playlist]",
+        VersaDeckConfig.mixxxKey.library.selectTrack,
+        value > 0x40 ? 1 : -1
+    );
+};
+
+/**
+ * Pulsación de los knobs Folder Search y Track Search.
+ * Folder Search expande/colapsa el ítem seleccionado de la barra lateral.
+ * Track Search carga la pista destacada en el deck activo del lado
+ * (resuelto por SOURCE), no en el deck inactivo.
+ * Handler declarado con Script-Binding en el XML.
+ */
+VersaDeck.libraryButton = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    // Solo actuar en la pulsación; el release no hace nada.
+    if (value < 0x40) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+
+    if (control === profile.folderSearchPress) {
+        engine.setValue(
+            "[Playlist]",
+            VersaDeckConfig.mixxxKey.library.toggleSidebarItem,
+            1
+        );
+    } else if (control === profile.trackSearchPress) {
+        engine.setValue(
+            VersaDeck.activeGroup(side),
+            VersaDeckConfig.mixxxKey.library.loadSelectedTrack,
+            1
+        );
+    }
 };
 
 /**
