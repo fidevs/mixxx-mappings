@@ -97,7 +97,8 @@ var VersaDeckConfig = {
             killLow:      0x26,   // EQ Kill Low
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
-            reloop:       0x04    // RELOOP: pulso corto activa; largo entra en HOLD
+            reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
+            folder:       0x17    // FOLDER encoder: ajusta beatloop_size en HOLD
         },
         deck2: {
             volume:       0x20,
@@ -113,7 +114,8 @@ var VersaDeckConfig = {
             killLow:      0x26,
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
-            reloop:       0x04    // RELOOP: pulso corto activa; largo entra en HOLD
+            reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
+            folder:       0x27    // FOLDER encoder: ajusta beatloop_size en HOLD
         },
 
         // Medidores VU (salida de Mixxx hacia el controlador).
@@ -251,7 +253,11 @@ var VersaDeckConfig = {
         blinkIntervalMs: 500,
 
         // Tiempo (ms) que hay que mantener RELOOP para entrar en HOLD.
-        reloopHoldThresholdMs: 200
+        reloopHoldThresholdMs: 200,
+
+        // Límites del tamaño de bucle ajustable con el knob FOLDER.
+        loopSizeMax: 64,
+        loopSizeMin: 0.03125
     }
 };
 
@@ -786,6 +792,49 @@ VersaDeck.deckLoop = function (channel, control, value, status, group) {
         // OUT sin shift: duplica el tamaño del bucle.
         engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.loop.loopDouble, 1);
     }
+};
+
+/**
+ * Knob FOLDER. Solo actúa mientras RELOOP está en HOLD: cada paso del
+ * encoder relativo ajusta beatloop_size del deck activo. Fuera de HOLD no
+ * hace nada (la navegación de biblioteca es otra historia).
+ * Handler declarado con Script-Binding en el XML.
+ */
+VersaDeck.folderKnob = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side || !VersaDeck._reloopHold[side]) {
+        return;
+    }
+
+    // 0x40 es el centro del encoder relativo: no representa giro.
+    if (value === 0x40) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    if (control !== profile.folder) {
+        return;
+    }
+
+    var targetGroup = VersaDeck.activeGroup(side);
+    var key = VersaDeckConfig.mixxxKey.loop.beatloopSize;
+    var current = engine.getValue(targetGroup, key);
+    var next;
+
+    if (value > 0x40) {
+        // Adelante: por debajo de 1 sube a 1; luego de uno en uno hasta 64.
+        next = current < 1
+            ? 1
+            : Math.min(current + 1, VersaDeckConfig.behavior.loopSizeMax);
+    } else if (current > 1) {
+        // Atrás por encima de 1: decremento de uno en uno.
+        next = current - 1;
+    } else {
+        // Atrás desde 1: divide entre 2 hasta el mínimo (1/32).
+        next = Math.max(current / 2, VersaDeckConfig.behavior.loopSizeMin);
+    }
+
+    engine.setValue(targetGroup, key, next);
 };
 
 /**

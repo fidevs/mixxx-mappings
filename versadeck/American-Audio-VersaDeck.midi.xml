@@ -168,6 +168,17 @@
                 </options>
             </control>
 
+            <!-- Channel 1: FOLDER encoder (adjusts beatloop_size only in RELOOP hold) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.folderKnob</key>
+                <status>0xB0</status>
+                <midino>0x17</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
             <!-- Channel 1: Source button (U1/U2) -->
             <control>
                 <group>[Channel1]</group>
@@ -441,6 +452,17 @@
                 <key>VersaDeck.deckLoop</key>
                 <status>0x92</status>
                 <midino>0x04</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: FOLDER encoder (adjusts beatloop_size only in RELOOP hold) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.folderKnob</key>
+                <status>0xB2</status>
+                <midino>0x27</midino>
                 <options>
                     <Script-Binding/>
                 </options>
