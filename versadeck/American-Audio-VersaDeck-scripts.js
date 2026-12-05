@@ -94,7 +94,10 @@ var VersaDeckConfig = {
             play:         0x20,   // Play / Pause
             killHigh:     0x24,   // EQ Kill High
             killMid:      0x25,   // EQ Kill Mid
-            killLow:      0x26    // EQ Kill Low
+            killLow:      0x26,   // EQ Kill Low
+            loopIn:       0x02,   // IN: divide el bucle (loop_halve)
+            loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
+            reloop:       0x04    // RELOOP: pulso corto activa; largo entra en HOLD
         },
         deck2: {
             volume:       0x20,
@@ -107,7 +110,10 @@ var VersaDeckConfig = {
             play:         0x20,
             killHigh:     0x24,
             killMid:      0x25,
-            killLow:      0x26
+            killLow:      0x26,
+            loopIn:       0x02,   // IN: divide el bucle (loop_halve)
+            loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
+            reloop:       0x04    // RELOOP: pulso corto activa; largo entra en HOLD
         },
 
         // Medidores VU (salida de Mixxx hacia el controlador).
@@ -174,6 +180,14 @@ var VersaDeckConfig = {
             playIndicator:  "play_indicator",
             startPlay:      "start_play",
             stop:           "stop"
+        },
+        // Controles de bucle. No pasan por deckButton: los usan los handlers
+        // de loop, que resuelven el grupo activo en tiempo de ejecución.
+        loop: {
+            beatloopSize:     "beatloop_size",
+            loopHalve:        "loop_halve",
+            loopDouble:       "loop_double",
+            beatloopActivate: "beatloop_activate"
         }
     },
 
@@ -234,7 +248,10 @@ var VersaDeckConfig = {
 
         // Intervalo (ms) del parpadeo de LEDs. Se usa para blink de Relay,
         // 0D y cualquier otro LED que parpadee.
-        blinkIntervalMs: 500
+        blinkIntervalMs: 500,
+
+        // Tiempo (ms) que hay que mantener RELOOP para entrar en HOLD.
+        reloopHoldThresholdMs: 200
     }
 };
 
@@ -254,6 +271,13 @@ VersaDeck._page = { a: 1, b: 1 };
 
 // Estado de Shift por lado (true = shift activado).
 VersaDeck._shift = { a: false, b: false };
+
+// Estado HOLD de RELOOP por lado: mientras está activo, el knob FOLDER
+// ajusta beatloop_size en lugar de activar un bucle.
+VersaDeck._reloopHold = { a: false, b: false };
+
+// Timer de detección de HOLD de RELOOP por lado (null = sin timer).
+VersaDeck._reloopHoldTimer = { a: null, b: null };
 
 // Índice control MIDI -> clave de Mixxx, construido desde CONFIG en init().
 VersaDeck._index = {};
@@ -525,11 +549,11 @@ VersaDeck.buildControlIndex = function () {
     for (var side in VersaDeckConfig.side) {
         var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
         var index = { parameter: {}, button: {} };
-        for (var kind in VersaDeckConfig.mixxxKey) {
-            // Saltar hotcue y sampler que no son de parameter/button directo.
-            if (kind === "hotcue" || kind === "sampler") {
-                continue;
-            }
+        // Solo estas dos ramas se resuelven con lookupFunction; el resto
+        // (hotcue, sampler, loop) se maneja aparte.
+        var kinds = ["parameter", "button"];
+        for (var k = 0; k < kinds.length; k++) {
+            var kind = kinds[k];
             for (var fn in VersaDeckConfig.mixxxKey[kind]) {
                 index[kind][profile[fn]] = fn;
             }
@@ -696,6 +720,72 @@ VersaDeck.deckButton = function (channel, control, value, status, group) {
         return;
     }
     engine.setValue(targetGroup, key, engine.getValue(targetGroup, key) > 0.5 ? 0 : 1);
+};
+
+/**
+ * Cancela el timer de detección de HOLD de RELOOP de un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.stopReloopHoldTimer = function (side) {
+    var timerId = VersaDeck._reloopHoldTimer[side];
+    if (timerId) {
+        engine.stopTimer(timerId);
+        VersaDeck._reloopHoldTimer[side] = null;
+    }
+};
+
+/**
+ * Botones de bucle. Actúa solo en la pulsación (salvo RELOOP, que necesita
+ * el release para distinguir pulsación corta de HOLD) y sobre el deck activo
+ * del lado, ignorando el grupo fijo del XML.
+ * Handler declarado con Script-Binding en el XML.
+ */
+VersaDeck.deckLoop = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    var targetGroup = VersaDeck.activeGroup(side);
+    var isPress = value >= 0x40;
+
+    if (control === profile.reloop) {
+        if (isPress) {
+            // Arrancar el timer que decide si la pulsación es HOLD.
+            VersaDeck.stopReloopHoldTimer(side);
+            VersaDeck._reloopHoldTimer[side] = engine.beginTimer(
+                VersaDeckConfig.behavior.reloopHoldThresholdMs,
+                function () {
+                    VersaDeck._reloopHold[side] = true;
+                    VersaDeck._reloopHoldTimer[side] = null;
+                },
+                true
+            );
+        } else if (VersaDeck._reloopHold[side]) {
+            // Release tras HOLD: cancelar el timer (ya disparado) y salir del
+            // modo ajuste, sin activar bucle.
+            VersaDeck.stopReloopHoldTimer(side);
+            VersaDeck._reloopHold[side] = false;
+        } else {
+            // Pulsación corta: cancelar el timer y activar el bucle actual.
+            VersaDeck.stopReloopHoldTimer(side);
+            engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.loop.beatloopActivate, 1);
+        }
+        return;
+    }
+
+    if (!isPress) {
+        return;
+    }
+
+    if (control === profile.loopIn) {
+        // IN sin shift: divide el tamaño del bucle a la mitad.
+        engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.loop.loopHalve, 1);
+    } else if (control === profile.loopOut) {
+        // OUT sin shift: duplica el tamaño del bucle.
+        engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.loop.loopDouble, 1);
+    }
 };
 
 /**
@@ -1224,9 +1314,24 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck._layer = "general";
     VersaDeck._page = { a: 1, b: 1 };
     VersaDeck._shift = { a: false, b: false };
+    VersaDeck._reloopHold = { a: false, b: false };
+    VersaDeck._reloopHoldTimer = { a: null, b: null };
     VersaDeck._lastParameterValue = { a: {}, b: {} };
 
     for (var side in VersaDeckConfig.side) {
+        // Tamaño de bucle inicial de 2 pulsaciones en los 4 decks, aunque
+        // todavía no estén seleccionados con SOURCE.
+        engine.setValue(
+            VersaDeckConfig.side[side].u1,
+            VersaDeckConfig.mixxxKey.loop.beatloopSize,
+            2
+        );
+        engine.setValue(
+            VersaDeckConfig.side[side].u2,
+            VersaDeckConfig.mixxxKey.loop.beatloopSize,
+            2
+        );
+
         VersaDeck.connectOutputs(side);
         VersaDeck.updateSourceLeds(side);
         VersaDeck.updateButton0DLed(side);
@@ -1251,6 +1356,10 @@ VersaDeck.shutdown = function () {
     VersaDeck.stopAllBlinks();
 
     for (var side in VersaDeckConfig.side) {
+        // Detener el timer de HOLD de RELOOP y salir del modo ajuste.
+        VersaDeck.stopReloopHoldTimer(side);
+        VersaDeck._reloopHold[side] = false;
+
         VersaDeck.disconnectOutputs(side);
         // Detener el parpadeo del TAP y soltar su conexión al BPM.
         VersaDeck.stopTapBlink(side);
