@@ -98,7 +98,8 @@ var VersaDeckConfig = {
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
             reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
-            folder:       0x17    // FOLDER encoder: ajusta beatloop_size en HOLD
+            folder:       0x17,   // FOLDER encoder: ajusta beatloop_size en HOLD
+            jog:          0x18    // Jog wheel: navegación por la pista (CC relativo)
         },
         deck2: {
             volume:       0x20,
@@ -115,7 +116,8 @@ var VersaDeckConfig = {
             loopIn:       0x02,   // IN: divide el bucle (loop_halve)
             loopOut:      0x03,   // OUT: duplica el bucle (loop_double)
             reloop:       0x04,   // RELOOP: pulso corto activa; largo entra en HOLD
-            folder:       0x27    // FOLDER encoder: ajusta beatloop_size en HOLD
+            folder:       0x27,   // FOLDER encoder: ajusta beatloop_size en HOLD
+            jog:          0x28    // Jog wheel: navegación por la pista (CC relativo)
         },
 
         // Medidores VU (salida de Mixxx hacia el controlador).
@@ -190,6 +192,11 @@ var VersaDeckConfig = {
             loopHalve:        "loop_halve",
             loopDouble:       "loop_double",
             beatloopActivate: "beatloop_activate"
+        },
+        // Jog: navegación por posición absoluta.
+        jog: {
+            position: "playposition",
+            duration: "duration"
         }
     },
 
@@ -200,6 +207,25 @@ var VersaDeckConfig = {
         bank2: 0x48,
         bank3: 0x49,
         bank4: 0x4A
+    },
+
+    // Jog wheel: navegación por la pista con seek absoluto, sin scratch.
+    // La captura MIDI real confirma CC relativo centrado en 0x40:
+    //   0x41-0x43 avanzar (+1..+3), 0x3F/0x3E/0x3D retroceder (-1..-3).
+    jog: {
+        // Invertir el sentido si el hardware lo envía al revés.
+        invert: false,
+
+        // Segundos de pista que avanza/retrocede cada unidad de delta.
+        // Ajustar tras probar: mayor = navegación más rápida.
+        seekSecondsPerDelta: 0.1,
+
+        // Delta máximo aceptado por mensaje (la unidad envía hasta ±3).
+        maxDelta: 3,
+
+        // Tiempo sin ticks tras el cual se cierra el gesto y se vuelve a
+        // sincronizar con la posición real del deck en el próximo giro.
+        gestureTimeoutMs: 250
     },
 
     // Controles con LED que deben seguir al deck activo del lado.
@@ -284,6 +310,10 @@ VersaDeck._reloopHold = { a: false, b: false };
 
 // Timer de detección de HOLD de RELOOP por lado (null = sin timer).
 VersaDeck._reloopHoldTimer = { a: null, b: null };
+
+// Estado del jog por lado: posición acumulada del gesto y timer de cierre.
+VersaDeck._jogTarget = { a: null, b: null };
+VersaDeck._jogTimer = { a: null, b: null };
 
 // Índice control MIDI -> clave de Mixxx, construido desde CONFIG en init().
 VersaDeck._index = {};
@@ -838,6 +868,98 @@ VersaDeck.folderKnob = function (channel, control, value, status, group) {
 };
 
 /**
+ * Detiene el timer que cierra el gesto de jog de un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.stopJogTimer = function (side) {
+    if (VersaDeck._jogTimer[side]) {
+        engine.stopTimer(VersaDeck._jogTimer[side]);
+        VersaDeck._jogTimer[side] = null;
+    }
+};
+
+/**
+ * Limpia el estado del gesto de jog de un lado.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.clearJogGesture = function (side) {
+    VersaDeck._jogTarget[side] = null;
+};
+
+/**
+ * Cierra el gesto de jog de un lado: para el timer y limpia el acumulador.
+ * @param {string} side Lado del controlador ("a" o "b").
+ */
+VersaDeck.finishJogGesture = function (side) {
+    VersaDeck.stopJogTimer(side);
+    VersaDeck.clearJogGesture(side);
+};
+
+/**
+ * Jog wheel: navega por la pista con seek absoluto, sin scratch.
+ * La captura real confirma CC relativo centrado en 0x40:
+ *   0x41-0x43 avanzar (+1..+3), 0x3F/0x3E/0x3D retroceder (-1..-3).
+ * El destino depende de SOURCE, por eso se resuelve el grupo activo del lado.
+ * Handler declarado con Script-Binding en el XML.
+ */
+VersaDeck.jogWheel = function (channel, control, value, status, group) {
+    var side = VersaDeck.sideForChannel(channel);
+    if (!side) {
+        return;
+    }
+
+    var profile = VersaDeckConfig.control[VersaDeckConfig.side[side].controls];
+    if (control !== profile.jog) {
+        return;
+    }
+
+    // Delta relativo centrado en 0x40; 0x40 no representa giro.
+    var delta = value - 0x40;
+    if (delta === 0) {
+        return;
+    }
+    var maxDelta = VersaDeckConfig.jog.maxDelta;
+    delta = Math.max(-maxDelta, Math.min(maxDelta, delta));
+    if (VersaDeckConfig.jog.invert) {
+        delta = -delta;
+    }
+
+    var targetGroup = VersaDeck.activeGroup(side);
+    var duration = engine.getValue(targetGroup, VersaDeckConfig.mixxxKey.jog.duration);
+    if (duration <= 0) {
+        return;
+    }
+
+    // Primer tick del gesto: partir de la posición real del deck.
+    if (VersaDeck._jogTarget[side] === null) {
+        VersaDeck._jogTarget[side] = engine.getValue(
+            targetGroup,
+            VersaDeckConfig.mixxxKey.jog.position
+        );
+    }
+
+    // Convertir el delta de ticks a fracción de pista y acumular.
+    var step = (delta * VersaDeckConfig.jog.seekSecondsPerDelta) / duration;
+    var target = Math.max(0, Math.min(1, VersaDeck._jogTarget[side] + step));
+    VersaDeck._jogTarget[side] = target;
+
+    // Escribir la posición. Mixxx solo procesa el último seek encolado por
+    // buffer, así que no hace falta limitar la frecuencia de ticks.
+    engine.setValue(targetGroup, VersaDeckConfig.mixxxKey.jog.position, target);
+
+    // Reiniciar el timer que cierra el gesto al dejar de girar.
+    VersaDeck.stopJogTimer(side);
+    VersaDeck._jogTimer[side] = engine.beginTimer(
+        VersaDeckConfig.jog.gestureTimeoutMs,
+        function () {
+            VersaDeck._jogTimer[side] = null;
+            VersaDeck.clearJogGesture(side);
+        },
+        true
+    );
+};
+
+/**
  * Botón SOURCE: alterna el lado entre U1 y U2 y actualiza LEDs y salidas.
  * Solo actúa en la pulsación (valor 0 es la liberación).
  */
@@ -850,6 +972,10 @@ VersaDeck.sourceButton = function (channel, control, value, status, group) {
     if (!side) {
         return;
     }
+
+    // Cerrar un gesto de jog en curso sobre el deck anterior antes de cambiar.
+    VersaDeck.finishJogGesture(side);
+
     VersaDeck._source[side] = VersaDeck._source[side] === "u1" ? "u2" : "u1";
     VersaDeck.updateSourceLeds(side);
     VersaDeck.connectOutputs(side);
@@ -1366,6 +1492,8 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck._reloopHold = { a: false, b: false };
     VersaDeck._reloopHoldTimer = { a: null, b: null };
     VersaDeck._lastParameterValue = { a: {}, b: {} };
+    VersaDeck._jogTarget = { a: null, b: null };
+    VersaDeck._jogTimer = { a: null, b: null };
 
     for (var side in VersaDeckConfig.side) {
         // Tamaño de bucle inicial de 2 pulsaciones en los 4 decks, aunque
@@ -1408,6 +1536,9 @@ VersaDeck.shutdown = function () {
         // Detener el timer de HOLD de RELOOP y salir del modo ajuste.
         VersaDeck.stopReloopHoldTimer(side);
         VersaDeck._reloopHold[side] = false;
+
+        // Cerrar cualquier gesto de jog en curso.
+        VersaDeck.finishJogGesture(side);
 
         VersaDeck.disconnectOutputs(side);
         // Detener el parpadeo del TAP y soltar su conexión al BPM.

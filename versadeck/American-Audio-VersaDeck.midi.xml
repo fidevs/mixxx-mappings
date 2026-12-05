@@ -179,6 +179,17 @@
                 </options>
             </control>
 
+            <!-- Channel 1: Jog wheel (relative CC, 0x40-centered; seek without scratch) -->
+            <control>
+                <group>[Channel1]</group>
+                <key>VersaDeck.jogWheel</key>
+                <status>0xB0</status>
+                <midino>0x18</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
             <!-- Channel 1: Source button (U1/U2) -->
             <control>
                 <group>[Channel1]</group>
@@ -463,6 +474,17 @@
                 <key>VersaDeck.folderKnob</key>
                 <status>0xB2</status>
                 <midino>0x27</midino>
+                <options>
+                    <Script-Binding/>
+                </options>
+            </control>
+
+            <!-- Channel 2: Jog wheel (relative CC, 0x40-centered; seek without scratch) -->
+            <control>
+                <group>[Channel2]</group>
+                <key>VersaDeck.jogWheel</key>
+                <status>0xB2</status>
+                <midino>0x28</midino>
                 <options>
                     <Script-Binding/>
                 </options>
