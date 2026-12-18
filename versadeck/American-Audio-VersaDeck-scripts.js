@@ -282,6 +282,39 @@ var VersaDeckConfig = {
         }
     },
 
+    // LEDs del hardware del VersaDeck que NO están controlados por ningún
+    // control definido en el mapping XML ni por una conexión de salida del
+    // script. Se encienden al iniciar y el script no los toca después,
+    // salvo que se añada un control para ellos. Los LEDs ya controlados
+    // (source, bancos, cue, play, kills, TAP, 0D, relay) no se incluyen.
+    // Códigos tomados de versadeck/docs/Referencia_Tecnica_MIDI_American_Audio_VersaDeck.md
+    // (secciones 3.1/3.2 controles SW/LED y 3.4 LEDs auxiliares).
+    // Verificar con captura MIDI real antes de confiar en producción.
+    uncontrolledLeds: {
+        // Mismos códigos en ambos decks; el canal MIDI lo da el status de nota de cada lado.
+        deck: [
+            0x02, // IN
+            0x03, // OUT
+            0x04, // Reloop
+            0x07, // Save
+            0x0C, // Clear
+            0x0E, // Time X / Parameter
+            0x0F, // Echo
+            0x10, // Flanger
+            0x11, // Hold
+            0x12, // Filter
+            0x13, // Skid
+            0x14, // Ratio Y / Parameter
+            0x15, // %/16 / Pitch Percentage
+            0x18, // A.Cue Scratch
+            0x19, // Vinyl
+            0x1A, // CDJ
+            0x1D, // Símbolo circular / disco
+            0x2D, // LED auxiliar "10"
+            0x2E  // LED auxiliar "6"
+        ]
+    },
+
     // Banderas de comportamiento.
     behavior: {
         // Valor mínimo (escala 0-1 de Mixxx) a partir del cual un LED
@@ -1557,6 +1590,31 @@ VersaDeck.connectGlobalOutputs = function () {
 };
 
 // ============================================================================
+// LEDs no controlados por el mapping.
+// ============================================================================
+
+/**
+ * Enciende o apaga los LEDs del hardware que no están controlados por
+ * ningún control definido en el mapping ni por una conexión de salida.
+ * Los LEDs ya controlados (source, bancos, cue, play, kills, TAP, 0D,
+ * relay) no se tocan.
+ * @param {number} value Valor MIDI (0x00 off, 0x7F on).
+ */
+VersaDeck.setUncontrolledLeds = function (value) {
+    var i;
+
+    // LEDs de cada deck (mismo código, distinto canal de nota por lado).
+    for (var side in VersaDeckConfig.side) {
+        var profileName = VersaDeckConfig.side[side].controls;
+        var status = VersaDeckConfig.status[profileName].note;
+        var leds = VersaDeckConfig.uncontrolledLeds.deck;
+        for (i = 0; i < leds.length; i++) {
+            VersaDeck.sendMidi(status, leds[i], value);
+        }
+    }
+};
+
+// ============================================================================
 // Inicialización del mapping.
 // ============================================================================
 VersaDeck.init = function (id, debugging) {
@@ -1601,6 +1659,9 @@ VersaDeck.init = function (id, debugging) {
     VersaDeck.connectGlobalOutputs();
     VersaDeck.updateRelayLed();
     VersaDeck.updateAllBankLeds();
+
+    // Encender los LEDs del hardware que el mapping aún no controla.
+    VersaDeck.setUncontrolledLeds(VersaDeckConfig.led.on);
 
     VersaDeck.debug("VersaDeck: inicializado.");
 };
@@ -1666,6 +1727,9 @@ VersaDeck.shutdown = function () {
         VersaDeckConfig.layer.relay,
         VersaDeckConfig.led.off
     );
+
+    // Apagar los LEDs no controlados que se encendieron en init().
+    VersaDeck.setUncontrolledLeds(VersaDeckConfig.led.off);
 
     VersaDeck.debug("VersaDeck: finalizado.");
 };
